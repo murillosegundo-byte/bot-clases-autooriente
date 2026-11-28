@@ -402,23 +402,39 @@ def _normalizar_nombre_profesor(raw: Any) -> str:
     return s_raw.upper()
 
 
-def _parsear_fecha_eval(raw_fecha: str, raw_ts: str) -> str:
-    for cand in (raw_fecha, raw_ts):
+def _parsear_fecha_hora_eval(raw_fecha: str, raw_ts: str) -> Tuple[str, str]:
+    """Retorna (fecha_iso 'YYYY-MM-DD', sort_key 'YYYY-MM-DD HH:MM:SS') para ordenar estrictamente por más reciente."""
+    fecha_iso = ""
+    hora_iso = "00:00:00"
+    for cand in (raw_ts, raw_fecha):
         s = str(cand or "").strip()
         if not s:
             continue
-        m_iso = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", s)
+        m_iso = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?", s)
         if m_iso:
-            return f"{int(m_iso.group(1)):04d}-{int(m_iso.group(2)):02d}-{int(m_iso.group(3)):02d}"
-        m_dmy = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2,4})", s)
+            if not fecha_iso:
+                fecha_iso = f"{int(m_iso.group(1)):04d}-{int(m_iso.group(2)):02d}-{int(m_iso.group(3)):02d}"
+            if m_iso.group(4) is not None and hora_iso == "00:00:00":
+                hora_iso = f"{int(m_iso.group(4)):02d}:{int(m_iso.group(5)):02d}:{int(m_iso.group(6) or 0):02d}"
+            continue
+        m_dmy = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?", s)
         if m_dmy:
             d, m, y = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
             if m > 12 and d <= 12:
                 d, m = m, d
             if y < 100:
                 y += 2000
-            return f"{y:04d}-{m:02d}-{d:02d}"
-    return ""
+            if not fecha_iso:
+                fecha_iso = f"{y:04d}-{m:02d}-{d:02d}"
+            if m_dmy.group(4) is not None and hora_iso == "00:00:00":
+                hora_iso = f"{int(m_dmy.group(4)):02d}:{int(m_dmy.group(5)):02d}:{int(m_dmy.group(6) or 0):02d}"
+    sort_key = f"{fecha_iso} {hora_iso}" if fecha_iso else ""
+    return fecha_iso, sort_key
+
+
+def _parsear_fecha_eval(raw_fecha: str, raw_ts: str) -> str:
+    fecha_iso, _ = _parsear_fecha_hora_eval(raw_fecha, raw_ts)
+    return fecha_iso
 
 
 def _puntuar_respuesta_criterio(valor: Any) -> Tuple[Optional[float], bool]:
@@ -504,6 +520,27 @@ def _puntuar_respuesta_criterio(valor: Any) -> Tuple[Optional[float], bool]:
     return None, False
 
 
+def _es_comentario_positivo_sin_queja(txt: Any) -> bool:
+    """Detecta comentarios puramente de felicitación (ej. 'Exelente Profesor Muy Amable Y Respetuoso')."""
+    s = str(txt or "").strip()
+    if len(s) < 4:
+        return False
+    n = _norm(s)
+    negativos = (
+        "pero", "mejorar", "falta", "malo", "mala", "impacien", "celular", "tarde",
+        "groser", "frio", "cortante", "no explic", "poco", "demora", "queja",
+        "distrai", "confus", "regañ", "grit", "nunca", "falla", "deberia",
+    )
+    if any(neg in n for neg in negativos):
+        return False
+    positivos = (
+        "excelente", "exelente", "muy buen", "buen profesor", "buen instructor",
+        "amable", "respetuoso", "paciente", "felicit", "gracias", "super",
+        "genial", "maravill", "dedicad", "claro", "recomiend", "10/10", "satisfech",
+    )
+    return any(pos in n for pos in positivos)
+
+
 def _es_comentario_mejora_real(txt: Any) -> bool:
     s = str(txt or "").strip()
     if len(s) < 4:
@@ -511,7 +548,7 @@ def _es_comentario_mejora_real(txt: Any) -> bool:
     n = _norm(s)
     ruido = {
         "no", "n/a", "na", "ninguna", "ninguno", "no ninguna", "ningun", "nada",
-        "todo bien", "todo excelente", "excelente", "muy bien", "muy bueno",
+        "todo bien", "todo excelente", "excelente", "exelente", "muy bien", "muy bueno",
         "asi esta bien", "ninguna todo bien", "ninguna, todo bien", "10/10", "100",
         "ok", "bien", "super", "gracias", "todo perfecto", "no tengo", "sin novedad",
         "ninguna observacion", "no aplica",
@@ -519,6 +556,8 @@ def _es_comentario_mejora_real(txt: Any) -> bool:
     if n in ruido or re.match(r"^[\W\d_]+$", n):
         return False
     if any(n.startswith(p) for p in ("ninguna", "todo bien", "todo excelente", "no hay", "no ninguna")):
+        return False
+    if _es_comentario_positivo_sin_queja(s):
         return False
     return True
 
@@ -878,7 +917,7 @@ class EvaluacionPedagogicaService:
                 continue
 
             prof = _normalizar_nombre_profesor(prof_raw)
-            fecha_iso = _parsear_fecha_eval(fecha_raw, ts_raw)
+            fecha_iso, sort_ts = _parsear_fecha_hora_eval(fecha_raw, ts_raw)
             comentario = str(r[15]).strip() if len(r) > 15 else ""
             habeas = str(r[14]).strip() if len(r) > 14 else ""
             mod_raw = str(r[30]).strip().upper() if len(r) > 30 else ""
@@ -902,6 +941,7 @@ class EvaluacionPedagogicaService:
                         alertas_detalle.append(f"{c_lbl}: {txt_min[:70]}")
 
             promedio_resp = round(sum(puntajes_crit.values()) / len(puntajes_crit), 2) if puntajes_crit else 5.0
+            es_coment_pos = _es_comentario_positivo_sin_queja(comentario)
             tiene_coment_mejora = _es_comentario_mejora_real(comentario)
             tiene_alerta = bool(alertas_detalle) or promedio_resp < 4.0 or tiene_coment_mejora
 
@@ -909,13 +949,16 @@ class EvaluacionPedagogicaService:
                 "fila": idx_f,
                 "timestamp": ts_raw,
                 "fecha": fecha_iso,
+                "fecha_hora": sort_ts[:16] if sort_ts else fecha_iso,
+                "sort_ts": sort_ts,
                 "alumno": alumno or "Anónimo",
                 "instructor": prof,
                 "instructor_raw": prof_raw,
                 "modalidad": modalidad,
                 "promedio": promedio_resp,
                 "criterios": puntajes_crit,
-                "comentario": comentario if _es_comentario_mejora_real(comentario) else "",
+                "comentario": comentario if (tiene_coment_mejora or es_coment_pos) else "",
+                "comentario_positivo": es_coment_pos and not tiene_alerta,
                 "comentario_raw": comentario,
                 "tiene_alerta": tiene_alerta,
                 "alertas_detalle": alertas_detalle,
@@ -1002,7 +1045,7 @@ class EvaluacionPedagogicaService:
             })
 
         ranking.sort(key=lambda x: (0 if x["total_evaluaciones"] >= 5 else 1, -x["promedio"], -x["total_evaluaciones"], x["instructor"]))
-        respuestas_ord = list(reversed(respuestas))
+        respuestas_ord = sorted(respuestas, key=lambda x: (x.get("sort_ts") or "", int(x.get("fila") or 0)), reverse=True)
 
         total_r = len(respuestas)
         prom_global = round(sum(r["promedio"] for r in respuestas) / total_r, 2) if total_r else 0.0
@@ -1022,7 +1065,7 @@ class EvaluacionPedagogicaService:
                 "total_instructores": len(ranking),
             },
             "ranking_instructores": ranking,
-            "respuestas": respuestas_ord[:350],
+            "respuestas": respuestas_ord[:1200],
             "alertas_recientes": alertas_list[:60],
             "error_conexion": self._ultimo_error_msg if not en_vivo else "",
         }
@@ -1462,7 +1505,8 @@ class EvaluacionPedagogicaService:
             comp = int(a.get("Clases_Completadas") or 0)
             req = int(a.get("Total_Requerido") or _total_clases_cat(cat))
             pct = min(100, int(round((comp / max(1, req)) * 100)))
-            est_curso = str(a.get("Estado_Curso", "EN CURSO")).strip()
+            est_curso_raw = str(a.get("Estado_Curso", "EN CURSO")).strip().upper()
+            est_curso = "FINALIZADO" if (comp >= req or est_curso_raw == "FINALIZADO") else "EN CURSO"
             obj_sig = _obtener_objetivo_proxima_clase(cat, comp)
 
             hist_obs = obs_por_doc.get((_norm(doc), cat), []) or obs_por_nom.get((_norm(nom), cat), [])
@@ -1542,11 +1586,11 @@ class EvaluacionPedagogicaService:
                 "historial_observaciones": hist_obs[:15],
             })
 
-        # Priorizar alumnos con refuerzo pendiente y en curso
+        # Priorizar alumnos ACTIVOS EN CURSO (<100%) y con refuerzo pendiente arriba; los 100% finalizados abajo
         alumnos_progreso.sort(
             key=lambda x: (
-                0 if x["tiene_refuerzo_pendiente"] else 1,
                 0 if x["estado_curso"] != "FINALIZADO" else 1,
+                0 if x["tiene_refuerzo_pendiente"] else 1,
                 -x["clases_completadas"],
                 x["nombre"],
             )

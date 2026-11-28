@@ -1923,6 +1923,71 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
       gap: 16px;
       align-items: start;
     }
+    .obs-dd-wrap {
+      position: relative;
+      width: 100%;
+    }
+    .obs-dd-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: #e2e8f0;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .obs-dd-btn:hover { border-color: #60a5fa; background: #132240; color: #fff; }
+    .obs-dd-menu {
+      display: none;
+      position: absolute;
+      top: calc(100% + 5px);
+      left: 0;
+      right: 0;
+      z-index: 60;
+      background: #0b1324;
+      border: 1px solid #3b82f6;
+      border-radius: 10px;
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+      padding: 8px;
+      max-height: 270px;
+      overflow-y: auto;
+    }
+    .obs-dd-menu.open { display: block; }
+    .obs-dd-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 12.5px;
+      color: #e2e8f0;
+      transition: background 0.12s ease;
+      user-select: none;
+    }
+    .obs-dd-item:hover { background: rgba(59, 130, 246, 0.18); color: #fff; }
+    .obs-dd-item input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      cursor: pointer;
+      accent-color: #10b981;
+      flex-shrink: 0;
+    }
+    .obs-dd-sel-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 7px;
+    }
     @media (max-width: 960px) {
       .eval-grid-split { grid-template-columns: 1fr; }
     }
@@ -4114,8 +4179,8 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
             <span class="badge badge-info" id="evalStatusBadge">⏳ Sin sincronizar</span>
             <button type="button" class="btn btn-outline" style="padding:6px 12px; font-size:12px; border-color:#a78bfa; color:#ddd6fe;" onclick="toggleDrawerInstructoresEval()">👨‍🏫 Instructores (Activos/Retirados)</button>
-            <button type="button" class="btn btn-outline" style="padding:6px 12px; font-size:12px; border-color:#38bdf8; color:#bae6fd;" onclick="copiarLinkEvaluacionDocente()">📋 Copiar Link Calificación</button>
-            <button type="button" class="btn btn-success" style="padding:6px 12px; font-size:12px;" onclick="compartirLinkEvaluacionWhatsApp()">📱 Enviar por WhatsApp</button>
+            <button type="button" class="btn btn-success" style="padding:6px 12px; font-size:12px;" title="Copia el mensaje listo con el link para pegar directo en tu WhatsApp ya abierto" onclick="copiarMensajeLinkEvaluacion('')">📋 Copiar Mensaje + Link</button>
+            <button type="button" class="btn btn-outline" style="padding:6px 12px; font-size:12px; border-color:#38bdf8; color:#bae6fd;" onclick="copiarLinkEvaluacionDocente('')">🔗 Solo Link</button>
             <button type="button" class="btn btn-primary" style="padding:6px 12px; font-size:12px;" onclick="cargarEvaluacionPedagogica(true)">🔄 Sincronizar</button>
           </div>
         </div>
@@ -4202,9 +4267,9 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
             </div>
             <input type="search" id="pedSearchAlumno" autocomplete="off" placeholder="Buscar alumno por nombre, cédula o categoría..." oninput="renderizarListaAlumnosPedagogia()" style="margin-bottom:8px;" />
             <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:10px;">
-              <button type="button" class="btn btn-outline ped-filtro-btn" data-f="TODOS" style="padding:4px 8px; font-size:11px; background:rgba(59,130,246,0.22); border-color:#3b82f6; color:#fff;" onclick="cambiarFiltroAlumnosPed('TODOS', this)">Todos</button>
+              <button type="button" class="btn btn-outline ped-filtro-btn" data-f="EN_CURSO" style="padding:4px 8px; font-size:11px; background:rgba(59,130,246,0.22); border-color:#3b82f6; color:#fff;" onclick="cambiarFiltroAlumnosPed('EN_CURSO', this)">🚗 En Curso</button>
               <button type="button" class="btn btn-outline ped-filtro-btn" data-f="CON_REFUERZO" style="padding:4px 8px; font-size:11px; border-color:#f59e0b; color:#fde68a;" onclick="cambiarFiltroAlumnosPed('CON_REFUERZO', this)">⚠️ Con Refuerzo</button>
-              <button type="button" class="btn btn-outline ped-filtro-btn" data-f="EN_CURSO" style="padding:4px 8px; font-size:11px;" onclick="cambiarFiltroAlumnosPed('EN_CURSO', this)">🚗 En Curso</button>
+              <button type="button" class="btn btn-outline ped-filtro-btn" data-f="TODOS" style="padding:4px 8px; font-size:11px;" onclick="cambiarFiltroAlumnosPed('TODOS', this)">Todos</button>
               <button type="button" class="btn btn-outline ped-filtro-btn" data-f="FINALIZADOS" style="padding:4px 8px; font-size:11px;" onclick="cambiarFiltroAlumnosPed('FINALIZADOS', this)">✅ Finalizados</button>
             </div>
             <div id="pedListaAlumnos" style="display:flex; flex-direction:column; gap:7px; max-height:680px; overflow-y:auto; padding-right:2px;">
@@ -4300,6 +4365,13 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
           <div class="panel-title" style="flex-wrap:wrap; gap:8px;">
             <span>🏆 Ranking y Desempeño por Instructor — Diferenciado por Práctica vs Teoría</span>
             <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <select id="evFiltroPeriodo" onchange="actualizarVistaEvaluacionPorPeriodo()" style="width:auto; padding:5px 9px; font-size:12px; border-color:#10b981; color:#d1fae5; font-weight:700;">
+                <option value="30D" selected>📆 Últimos 30 días (Actualizado)</option>
+                <option value="HOY">📅 Solo Hoy</option>
+                <option value="7D">📆 Últimos 7 días</option>
+                <option value="MES">📅 Este Mes</option>
+                <option value="TODO">📚 Todo el Histórico</option>
+              </select>
               <select id="evFiltroModalidadRank" onchange="renderizarRankingEvaluacionDocente()" style="width:auto; padding:5px 9px; font-size:12px; border-color:#38bdf8;">
                 <option value="TODAS" selected>📚 Todas (Ver Práctica vs Teoría)</option>
                 <option value="PRACTICA">🚗 Solo Práctica</option>
@@ -9985,12 +10057,18 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
     // MÓDULO 10: EVALUACIÓN DOCENTE (GOOGLE FORM) Y PROGRESO PEDAGÓGICO ALUMNOS
     // =========================================================================
     let EVAL_PED_DATA = null;
-    let PED_FILTRO_ALUMNOS = 'TODOS';
+    let PED_FILTRO_ALUMNOS = 'EN_CURSO';
     let PED_ALUMNO_SELECCIONADO = null; // { documento, nombre, categoria }
     let PED_NIVEL_SEL = 'AVANZA_BIEN';
     let PED_RECS_SEL = new Set();
     let PED_FORTS_SEL = new Set();
     let _EVAL_FETCH_INFLIGHT = null;
+
+    document.addEventListener('click', (ev) => {
+      if (!ev.target.closest || !ev.target.closest('.obs-dd-wrap')) {
+        document.querySelectorAll('.obs-dd-menu.open').forEach(m => m.classList.remove('open'));
+      }
+    });
 
     function _escHtmlEval(txt) {
       return String(txt || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -10018,28 +10096,44 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
       return qStr ? `${base}?${qStr}` : base;
     }
 
-    async function copiarLinkEvaluacionDocente(modalidad = '') {
-      const url = obtenerUrlFormularioEvaluacion('', '', modalidad);
+    async function copiarLinkEvaluacionDocente(modalidad = '', nombreAlumno = '') {
+      const instSel = nombreAlumno ? ((document.getElementById('pedObsInstructor') || {}).value || '').trim() : '';
+      const modFin = modalidad || (nombreAlumno ? 'PRACTICA' : '');
+      const url = obtenerUrlFormularioEvaluacion(nombreAlumno, instSel, modFin);
       const toast = document.getElementById('evalGlobalToast');
-      const etq = modalidad === 'PRACTICA' ? 'de Práctica ' : (modalidad === 'TEORIA' ? 'de Teoría ' : '');
+      const etq = nombreAlumno ? `personalizado para ${nombreAlumno} ` : (modalidad === 'PRACTICA' ? 'de Práctica ' : (modalidad === 'TEORIA' ? 'de Teoría ' : ''));
       try {
         await navigator.clipboard.writeText(url);
         if (toast) {
           toast.className = 'status-toast ok';
-          toast.textContent = `📋 Link automático ${etq}copiado (${url}). ¡Se actualiza al instante con tus instructores activos!`;
+          toast.textContent = `🔗 Link ${etq}copiado al portapapeles (${url}). ¡Pégalo directo en tu WhatsApp con Ctrl+V!`;
         }
       } catch (_) {
-        prompt('Copia este link automático de calificación para el alumno:', url);
+        prompt('Copia este link de calificación:', url);
       }
     }
 
-    function compartirLinkEvaluacionWhatsApp(nombreAlumno = '', modalidad = '') {
+    async function copiarMensajeLinkEvaluacion(nombreAlumno = '', modalidad = '') {
       const instSel = ((document.getElementById('pedObsInstructor') || {}).value || '').trim();
       const modDef = modalidad || (nombreAlumno ? 'PRACTICA' : '');
       const url = obtenerUrlFormularioEvaluacion(nombreAlumno, instSel, modDef);
       const saludo = nombreAlumno ? `Hola ${nombreAlumno}` : 'Hola';
-      const msg = `${saludo}, gracias por tu clase en CEA Auto Oriente. Por favor califica a tu instructor en 30 segundos en este enlace oficial: ${url}`;
-      window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
+      const msg = `${saludo}, gracias por tu clase de hoy en CEA Auto Oriente. Por favor califica a tu instructor en 30 segundos en este enlace oficial: ${url}`;
+      const toast = document.getElementById('evalGlobalToast');
+      try {
+        await navigator.clipboard.writeText(msg);
+        if (toast) {
+          toast.className = 'status-toast ok';
+          toast.textContent = `📋 Mensaje + Link ${nombreAlumno ? 'personalizado para ' + nombreAlumno + ' ' : ''}copiado. Ve a tu pestaña de WhatsApp Business ya abierta y pega con Ctrl+V.`;
+        }
+      } catch (_) {
+        prompt('Copia este mensaje para pegar en WhatsApp:', msg);
+      }
+    }
+
+    function compartirLinkEvaluacionWhatsApp(nombreAlumno = '', modalidad = '') {
+      // Para evitar la pantalla intermedia de api.whatsapp.com, copia el mensaje listo al portapapeles
+      copiarMensajeLinkEvaluacion(nombreAlumno, modalidad);
     }
 
     async function cargarEvaluacionPedagogica(forzar = false) {
@@ -10095,19 +10189,18 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
           renderizarListaAlumnosPedagogia();
           renderizarObsRecientesPedagogia();
           renderizarDirectorioInstructoresEval();
-          renderizarRankingEvaluacionDocente();
-          poblarFiltroInstructoresEvaluacion();
-          renderizarRespuestasEvaluacion();
+          actualizarVistaEvaluacionPorPeriodo();
 
-          // Re-seleccionar alumno activo si existía para refrescar su ficha
+          // Re-seleccionar alumno activo si existía para refrescar su ficha (priorizando EN_CURSO)
           if (PED_ALUMNO_SELECCIONADO) {
             const match = (data.alumnos_progreso || []).find(a =>
               (PED_ALUMNO_SELECCIONADO.documento && a.documento === PED_ALUMNO_SELECCIONADO.documento && a.categoria === PED_ALUMNO_SELECCIONADO.categoria)
               || (a.nombre === PED_ALUMNO_SELECCIONADO.nombre && a.categoria === PED_ALUMNO_SELECCIONADO.categoria)
             );
             if (match) renderizarFichaAlumnoPedagogia(match, false);
-          } else if ((data.alumnos_progreso || []).length > 0) {
-            renderizarFichaAlumnoPedagogia(data.alumnos_progreso[0], true);
+          } else {
+            const primeroActivo = (data.alumnos_progreso || []).find(a => a.estado_curso !== 'FINALIZADO') || (data.alumnos_progreso || [])[0];
+            if (primeroActivo) renderizarFichaAlumnoPedagogia(primeroActivo, true);
           }
         } catch (err) {
           console.error('Error cargando Evaluación y Progreso:', err);
@@ -10275,7 +10368,8 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
             </div>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button type="button" class="btn btn-outline" style="padding:5px 10px; font-size:11.5px; border-color:#38bdf8; color:#bae6fd;" onclick="compartirLinkEvaluacionWhatsApp('${_escHtmlEval(alumno.nombre).replace(/'/g, "\\'")}')">📱 Enviar Link Calificación al Alumno</button>
+            <button type="button" class="btn btn-success" style="padding:6px 11px; font-size:11.5px; font-weight:700;" title="Copia el mensaje con el link pre-llenado para pegar directo en tu WhatsApp ya abierto (Ctrl+V)" onclick="copiarMensajeLinkEvaluacion('${_escHtmlEval(alumno.nombre).replace(/'/g, "\\'")}', 'PRACTICA')">📋 Copiar Mensaje + Link (Alumno)</button>
+            <button type="button" class="btn btn-outline" style="padding:6px 10px; font-size:11.5px; border-color:#38bdf8; color:#bae6fd;" title="Copia solo el link personalizado del alumno" onclick="copiarLinkEvaluacionDocente('PRACTICA', '${_escHtmlEval(alumno.nombre).replace(/'/g, "\\'")}')">🔗 Solo Link</button>
           </div>
         </div>
 
@@ -10293,10 +10387,10 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
         <!-- Alertas de Refuerzos Pendientes -->
         ${pendientesHtml}
 
-        <!-- Registro Rápido de Observación SIN ESCRIBIR (100% Botones) -->
+        <!-- Registro Rápido de Observación SIN ESCRIBIR (Listas Desplegables Ordenadas) -->
         <div style="background:#09101d; border:1px solid #283a5e; border-radius:10px; padding:14px; margin-bottom:14px;">
           <div style="font-size:13px; font-weight:800; color:#fff; margin-bottom:10px;">
-            ⚡ Registrar Observación y Recomendaciones para la Siguiente Clase (Solo Seleccionar — Sin Escribir)
+            ⚡ Registrar Observación de la Clase (Solo Seleccionar — Sin Escribir)
           </div>
           <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px; margin-bottom:12px;">
             <div>
@@ -10323,25 +10417,49 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
             </div>
           </div>
 
-          <div style="margin-bottom:12px;">
-            <label class="field-label">2. Recomendaciones / Temas a repasar en la próxima clase (toca uno o varios):</label>
-            <div class="obs-chip-grid" id="pedRecsChipGrid">
-              ${listaRecs.map(rc => `
-                <button type="button" class="obs-chip ${PED_RECS_SEL.has(rc) ? 'selected' : ''}" data-val="${_escHtmlEval(rc)}" onclick="toggleChipRecPed(this)">
-                  ${PED_RECS_SEL.has(rc) ? '☑️ ' : ''}${_escHtmlEval(rc)}
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(250px, 1fr)); gap:12px; margin-bottom:14px;">
+            <div>
+              <label class="field-label">2. Recomendaciones / Temas a repasar próxima clase:</label>
+              <div class="obs-dd-wrap">
+                <button type="button" class="obs-dd-btn" id="pedRecsDdBtn" onclick="toggleObsDropdown('pedRecsDdMenu', event)">
+                  <span id="pedRecsDdLabel">📋 Seleccionar recomendaciones (0)</span>
+                  <span style="opacity:0.8;">▾</span>
                 </button>
-              `).join('')}
+                <div class="obs-dd-menu" id="pedRecsDdMenu" onclick="event.stopPropagation()">
+                  ${listaRecs.map(rc => `
+                    <label class="obs-dd-item">
+                      <input type="checkbox" class="ped-rec-chk" value="${_escHtmlEval(rc)}" ${PED_RECS_SEL.has(rc) ? 'checked' : ''} onchange="onToggleRecChkPed(this)" />
+                      <span>${_escHtmlEval(rc)}</span>
+                    </label>
+                  `).join('')}
+                  <div style="display:flex; justify-content:flex-end; border-top:1px solid #1e2d4a; padding-top:6px; margin-top:4px;">
+                    <button type="button" class="btn btn-primary" style="padding:4px 12px; font-size:11.5px;" onclick="document.getElementById('pedRecsDdMenu').classList.remove('open')">✅ Listo</button>
+                  </div>
+                </div>
+              </div>
+              <div class="obs-dd-sel-bar" id="pedRecsSelBar"></div>
             </div>
-          </div>
 
-          <div style="margin-bottom:14px;">
-            <label class="field-label">3. Fortalezas observadas (opcional — 1 toque):</label>
-            <div class="obs-chip-grid" id="pedFortsChipGrid">
-              ${listaForts.map(ft => `
-                <button type="button" class="obs-chip ${PED_FORTS_SEL.has(ft) ? 'fort-selected' : ''}" data-val="${_escHtmlEval(ft)}" onclick="toggleChipFortPed(this)">
-                  ${_escHtmlEval(ft)}
+            <div>
+              <label class="field-label">3. Fortalezas observadas (opcional):</label>
+              <div class="obs-dd-wrap">
+                <button type="button" class="obs-dd-btn" id="pedFortsDdBtn" onclick="toggleObsDropdown('pedFortsDdMenu', event)">
+                  <span id="pedFortsDdLabel">👍 Seleccionar fortalezas (0)</span>
+                  <span style="opacity:0.8;">▾</span>
                 </button>
-              `).join('')}
+                <div class="obs-dd-menu" id="pedFortsDdMenu" onclick="event.stopPropagation()">
+                  ${listaForts.map(ft => `
+                    <label class="obs-dd-item">
+                      <input type="checkbox" class="ped-fort-chk" value="${_escHtmlEval(ft)}" ${PED_FORTS_SEL.has(ft) ? 'checked' : ''} onchange="onToggleFortChkPed(this)" />
+                      <span>${_escHtmlEval(ft)}</span>
+                    </label>
+                  `).join('')}
+                  <div style="display:flex; justify-content:flex-end; border-top:1px solid #1e2d4a; padding-top:6px; margin-top:4px;">
+                    <button type="button" class="btn btn-primary" style="padding:4px 12px; font-size:11.5px;" onclick="document.getElementById('pedFortsDdMenu').classList.remove('open')">✅ Listo</button>
+                  </div>
+                </div>
+              </div>
+              <div class="obs-dd-sel-bar" id="pedFortsSelBar"></div>
             </div>
           </div>
 
@@ -10359,6 +10477,73 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
           </div>
         </div>
       `;
+      renderizarResumenSeleccionObsPed();
+    }
+
+    function toggleObsDropdown(menuId, ev) {
+      if (ev) ev.stopPropagation();
+      document.querySelectorAll('.obs-dd-menu.open').forEach(m => {
+        if (m.id !== menuId) m.classList.remove('open');
+      });
+      const el = document.getElementById(menuId);
+      if (el) el.classList.toggle('open');
+    }
+
+    function renderizarResumenSeleccionObsPed() {
+      const lblRec = document.getElementById('pedRecsDdLabel');
+      const barRec = document.getElementById('pedRecsSelBar');
+      const arrRec = Array.from(PED_RECS_SEL);
+      if (lblRec) lblRec.textContent = arrRec.length ? `📋 ${arrRec.length} tema(s) seleccionado(s)` : '📋 Seleccionar recomendaciones (0)';
+      if (barRec) {
+        barRec.innerHTML = arrRec.map(v => `<span class="badge badge-warning" style="display:inline-flex; align-items:center; gap:5px; font-size:11px; padding:3px 8px;">${_escHtmlEval(v)} <button type="button" onclick="quitarRecSelPed('${_escHtmlEval(v).replace(/'/g, "\\'")}')" style="background:none; border:none; color:#fef3c7; cursor:pointer; font-weight:800; padding:0;">✖</button></span>`).join('');
+      }
+      const lblFort = document.getElementById('pedFortsDdLabel');
+      const barFort = document.getElementById('pedFortsSelBar');
+      const arrFort = Array.from(PED_FORTS_SEL);
+      if (lblFort) lblFort.textContent = arrFort.length ? `👍 ${arrFort.length} fortaleza(s) seleccionada(s)` : '👍 Seleccionar fortalezas (0)';
+      if (barFort) {
+        barFort.innerHTML = arrFort.map(v => `<span class="badge badge-success" style="display:inline-flex; align-items:center; gap:5px; font-size:11px; padding:3px 8px;">${_escHtmlEval(v)} <button type="button" onclick="quitarFortSelPed('${_escHtmlEval(v).replace(/'/g, "\\'")}')" style="background:none; border:none; color:#d1fae5; cursor:pointer; font-weight:800; padding:0;">✖</button></span>`).join('');
+      }
+    }
+
+    function onToggleRecChkPed(chkEl) {
+      const val = chkEl.value || '';
+      if (!val) return;
+      if (val.includes('Sin pendientes')) {
+        if (chkEl.checked) {
+          PED_RECS_SEL.clear();
+          PED_RECS_SEL.add(val);
+          document.querySelectorAll('#pedRecsDdMenu .ped-rec-chk').forEach(c => { c.checked = (c.value === val); });
+        } else {
+          PED_RECS_SEL.delete(val);
+        }
+      } else {
+        Array.from(PED_RECS_SEL).forEach(x => { if (x.includes('Sin pendientes')) PED_RECS_SEL.delete(x); });
+        document.querySelectorAll('#pedRecsDdMenu .ped-rec-chk').forEach(c => { if (c.value.includes('Sin pendientes')) c.checked = false; });
+        if (chkEl.checked) PED_RECS_SEL.add(val);
+        else PED_RECS_SEL.delete(val);
+      }
+      renderizarResumenSeleccionObsPed();
+    }
+
+    function quitarRecSelPed(val) {
+      PED_RECS_SEL.delete(val);
+      document.querySelectorAll('#pedRecsDdMenu .ped-rec-chk').forEach(c => { if (c.value === val) c.checked = false; });
+      renderizarResumenSeleccionObsPed();
+    }
+
+    function onToggleFortChkPed(chkEl) {
+      const val = chkEl.value || '';
+      if (!val) return;
+      if (chkEl.checked) PED_FORTS_SEL.add(val);
+      else PED_FORTS_SEL.delete(val);
+      renderizarResumenSeleccionObsPed();
+    }
+
+    function quitarFortSelPed(val) {
+      PED_FORTS_SEL.delete(val);
+      document.querySelectorAll('#pedFortsDdMenu .ped-fort-chk').forEach(c => { if (c.value === val) c.checked = false; });
+      renderizarResumenSeleccionObsPed();
     }
 
     function seleccionarNivelPed(nivelId, color, btnEl) {
@@ -10367,41 +10552,6 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
         b.classList.remove('selected-success', 'selected-warning', 'selected-danger');
       });
       if (btnEl) btnEl.classList.add('selected-' + color);
-    }
-
-    function toggleChipRecPed(btnEl) {
-      const val = btnEl.getAttribute('data-val') || '';
-      if (!val) return;
-      const esSinPend = val.includes('Sin pendientes');
-      if (esSinPend) {
-        PED_RECS_SEL.clear();
-        PED_RECS_SEL.add(val);
-        document.querySelectorAll('#pedRecsChipGrid .obs-chip').forEach(b => {
-          const v = b.getAttribute('data-val') || '';
-          const act = v === val;
-          b.classList.toggle('selected', act);
-          b.textContent = (act ? '☑️ ' : '') + v;
-        });
-        return;
-      }
-      // Si selecciona un tema a repasar, desmarcar "Sin pendientes"
-      Array.from(PED_RECS_SEL).forEach(x => { if (x.includes('Sin pendientes')) PED_RECS_SEL.delete(x); });
-      if (PED_RECS_SEL.has(val)) PED_RECS_SEL.delete(val);
-      else PED_RECS_SEL.add(val);
-      document.querySelectorAll('#pedRecsChipGrid .obs-chip').forEach(b => {
-        const v = b.getAttribute('data-val') || '';
-        const act = PED_RECS_SEL.has(v);
-        b.classList.toggle('selected', act);
-        b.textContent = (act ? '☑️ ' : '') + v;
-      });
-    }
-
-    function toggleChipFortPed(btnEl) {
-      const val = btnEl.getAttribute('data-val') || '';
-      if (!val) return;
-      if (PED_FORTS_SEL.has(val)) PED_FORTS_SEL.delete(val);
-      else PED_FORTS_SEL.add(val);
-      btnEl.classList.toggle('fort-selected', PED_FORTS_SEL.has(val));
     }
 
     async function guardarObservacionPedagogicaWeb() {
@@ -10577,17 +10727,110 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
       }
     }
 
+    function obtenerRespuestasPeriodoEvaluacion() {
+      if (!EVAL_PED_DATA || !EVAL_PED_DATA.evaluacion_docente) return [];
+      const todas = EVAL_PED_DATA.evaluacion_docente.respuestas || [];
+      const per = ((document.getElementById('evFiltroPeriodo') || {}).value || '30D').toUpperCase();
+      if (per === 'TODO') return todas;
+      const hoyIso = obtenerIsoFechaOffsetRunt(0);
+      const minFecha = per === 'HOY'
+        ? hoyIso
+        : (per === '7D' ? obtenerIsoFechaOffsetRunt(-7) : (per === 'MES' ? hoyIso.slice(0, 7) + '-01' : obtenerIsoFechaOffsetRunt(-30)));
+      const filt = todas.filter(r => (r.fecha || '') >= minFecha);
+      return filt;
+    }
+
+    function calcularRankingDesdeRespuestas(listaResp) {
+      const porProf = {};
+      listaResp.forEach(r => {
+        const p = r.instructor;
+        if (!p || p === 'SIN ESPECIFICAR') return;
+        const m = String(r.modalidad || 'TEORIA').toUpperCase();
+        const agg = porProf[p] || (porProf[p] = {
+          instructor: p, total: 0, suma: 0, exc: 0, alertas: 0, ult: '', cSum: {}, cCnt: {}, porMod: {}
+        });
+        const prom = Number(r.promedio || 0);
+        agg.total++; agg.suma += prom;
+        if (prom >= 4.5) agg.exc++;
+        if (r.tiene_alerta) agg.alertas++;
+        if ((r.fecha || '') > agg.ult) agg.ult = r.fecha || '';
+        Object.entries(r.criterios || {}).forEach(([k, v]) => {
+          agg.cSum[k] = (agg.cSum[k] || 0) + Number(v || 0);
+          agg.cCnt[k] = (agg.cCnt[k] || 0) + 1;
+        });
+        const ma = agg.porMod[m] || (agg.porMod[m] = { total: 0, suma: 0, exc: 0, alertas: 0, ult: '', cSum: {}, cCnt: {} });
+        ma.total++; ma.suma += prom;
+        if (prom >= 4.5) ma.exc++;
+        if (r.tiene_alerta) ma.alertas++;
+        if ((r.fecha || '') > ma.ult) ma.ult = r.fecha || '';
+        Object.entries(r.criterios || {}).forEach(([k, v]) => {
+          ma.cSum[k] = (ma.cSum[k] || 0) + Number(v || 0);
+          ma.cCnt[k] = (ma.cCnt[k] || 0) + 1;
+        });
+      });
+      const out = {};
+      Object.values(porProf).forEach(a => {
+        const crit = {};
+        Object.keys(a.cSum).forEach(k => { crit[k] = Number((a.cSum[k] / Math.max(1, a.cCnt[k])).toFixed(2)); });
+        const pm = {};
+        Object.entries(a.porMod).forEach(([mk, ma]) => {
+          const mc = {};
+          Object.keys(ma.cSum).forEach(k => { mc[k] = Number((ma.cSum[k] / Math.max(1, ma.cCnt[k])).toFixed(2)); });
+          pm[mk] = {
+            total_evaluaciones: ma.total,
+            promedio: Number((ma.suma / Math.max(1, ma.total)).toFixed(2)),
+            pct_excelencia: Math.round((ma.exc / Math.max(1, ma.total)) * 100),
+            alertas: ma.alertas,
+            ultima_fecha: ma.ult,
+            criterios: mc,
+          };
+        });
+        out[a.instructor] = {
+          instructor: a.instructor,
+          total_evaluaciones: a.total,
+          promedio: Number((a.suma / Math.max(1, a.total)).toFixed(2)),
+          pct_excelencia: Math.round((a.exc / Math.max(1, a.total)) * 100),
+          alertas: a.alertas,
+          ultima_fecha: a.ult,
+          criterios: crit,
+          por_modalidad: pm,
+        };
+      });
+      return out;
+    }
+
+    function actualizarVistaEvaluacionPorPeriodo() {
+      const listaPer = obtenerRespuestasPeriodoEvaluacion();
+      const tot = listaPer.length;
+      const prom = tot ? (listaPer.reduce((s, r) => s + Number(r.promedio || 0), 0) / tot) : 0;
+      const exc = tot ? Math.round((listaPer.filter(r => Number(r.promedio || 0) >= 4.5).length / tot) * 100) : 0;
+      const al = listaPer.filter(r => r.tiene_alerta).length;
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+      setTxt('ev_kpi_total', tot);
+      setTxt('ev_kpi_promedio', `${prom.toFixed(2)} / 5`);
+      setTxt('ev_kpi_excelencia', `${exc}%`);
+      setTxt('ev_kpi_alertas', al);
+      renderizarRankingEvaluacionDocente();
+      poblarFiltroInstructoresEvaluacion();
+      renderizarRespuestasEvaluacion();
+    }
+
     function renderizarRankingEvaluacionDocente() {
       const tbody = document.getElementById('evRankingTbody');
       const badge = document.getElementById('evRankingBadge');
       if (!tbody || !EVAL_PED_DATA || !EVAL_PED_DATA.evaluacion_docente) return;
       const fEst = ((document.getElementById('evFiltroEstadoInst') || {}).value || 'ACTIVO').toUpperCase();
       const fMod = ((document.getElementById('evFiltroModalidadRank') || {}).value || 'TODAS').toUpperCase();
-      const rankAll = EVAL_PED_DATA.evaluacion_docente.ranking_instructores || [];
+      const per = ((document.getElementById('evFiltroPeriodo') || {}).value || '30D').toUpperCase();
       const dir = EVAL_PED_DATA.directorio_instructores || [];
 
       const mapRank = new Map();
-      rankAll.forEach(r => mapRank.set(r.instructor, r));
+      if (per === 'TODO') {
+        (EVAL_PED_DATA.evaluacion_docente.ranking_instructores || []).forEach(r => mapRank.set(r.instructor, r));
+      } else {
+        const dynMap = calcularRankingDesdeRespuestas(obtenerRespuestasPeriodoEvaluacion());
+        Object.values(dynMap).forEach(r => mapRank.set(r.instructor, r));
+      }
       const filasMostrar = [];
       dir.forEach(d => {
         if (fEst === 'ACTIVO' && d.estado !== 'ACTIVO') return;
@@ -10722,7 +10965,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
       const fInst = ((document.getElementById('evFiltroInstructor') || {}).value || '').trim();
       const fTipo = ((document.getElementById('evFiltroTipo') || {}).value || 'TODAS').trim();
       const q = ((document.getElementById('evSearchInput') || {}).value || '').trim().toLowerCase();
-      const lista = (EVAL_PED_DATA.evaluacion_docente.respuestas || []).filter(r => {
+      const lista = obtenerRespuestasPeriodoEvaluacion().filter(r => {
         const modR = String(r.modalidad || 'TEORIA').toUpperCase();
         if (fMod !== 'TODAS' && modR !== fMod) return false;
         if (fInst && r.instructor !== fInst) return false;
@@ -10738,7 +10981,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
         return '<span class="badge badge-purple">📘 Teoría</span>';
       };
       tbody.innerHTML = lista.slice(0, 150).map(r => `<tr class="${r.tiene_alerta ? 'row-sem-amarillo' : ''}">
-        <td style="white-space:nowrap;">${_escHtmlEval(r.fecha || r.timestamp)}</td>
+        <td style="white-space:nowrap;">${_escHtmlEval(r.fecha_hora || r.fecha || r.timestamp)}</td>
         <td>${modBadge(r.modalidad)}</td>
         <td><b>${_escHtmlEval(r.alumno)}</b></td>
         <td>${_escHtmlEval(r.instructor)}</td>
@@ -10746,10 +10989,12 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
         <td style="white-space:normal; max-width:320px; font-size:11.5px;">
           ${(r.alertas_detalle || []).length
             ? r.alertas_detalle.map(d => `<div style="color:#fca5a5;">🚨 ${_escHtmlEval(d)}</div>`).join('')
-            : (r.tiene_alerta ? '<span class="badge badge-warning">📝 Revisar comentario</span>' : '<span class="badge badge-success">✅ Excelente desempeño</span>')}
+            : (r.tiene_alerta
+                ? '<span class="badge badge-warning">📝 Revisar comentario</span>'
+                : (r.comentario_positivo ? '<span class="badge badge-success">💬 Felicitación / Positivo</span>' : '<span class="badge badge-success">✅ Excelente desempeño</span>'))}
         </td>
         <td style="white-space:normal; max-width:300px; font-size:11.5px; color:#e2e8f0;">${_escHtmlEval(r.comentario || '—')}</td>
-      </tr>`).join('') || '<tr><td colspan="7" style="text-align:center; padding:16px; color:var(--muted);">No hay respuestas que coincidan con este filtro.</td></tr>';
+      </tr>`).join('') || '<tr><td colspan="7" style="text-align:center; padding:16px; color:var(--muted);">No hay respuestas en este período o filtro (cambia el selector de Período arriba si deseas ver Todo el Histórico).</td></tr>';
     }
 
     cargarSesionUsuario();
