@@ -2604,9 +2604,11 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
               <option value="C1">C1 (F-62)</option>
               <option value="RECAT_C1">RECAT_C1 (F-62)</option>
             </select>
-            <button type="button" class="btn btn-outline" onclick="cargarBotOverview({ forzarRunt: true })">🔄 Sincronizar con Bot y RUNT</button>
+            <button type="button" class="btn btn-outline" id="btnLimpiarNoRuntTop" style="border-color:rgba(239,68,68,0.65); color:#fca5a5;" title="Elimina de la pestaña 'No runt' en Google Sheets las filas cuyos alumnos ya tienen todas sus categorías registradas en 'Practica' (conserva combos incompletos)" onclick="limpiarNoRuntYaEnPractica()">🧹 Limpiar "No runt" <span class="badge badge-danger" id="cnt_btn_limpiar_norunt">0</span></button>
+            <button type="button" class="btn btn-outline" id="btnSyncBotYRunt" onclick="sincronizarBotYRuntEnVivo(this)">🔄 Sincronizar con Bot y RUNT</button>
           </div>
         </div>
+        <div id="clasesStatusToast" class="status-toast" style="margin-bottom:10px;"></div>
 
         <!-- Sub-Pestañas para Control Manual de Cargue RUNT por Categoría y Semáforo de Vencimiento 90 Días -->
         <div class="tabs-header" id="clasesTabsHeader">
@@ -6399,6 +6401,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
     async function cargarBotOverview(opciones = {}) {
       const omitirRunt = Boolean(opciones && opciones.omitirRunt);
       const forzarRunt = Boolean(opciones && opciones.forzarRunt);
+      const forzarBot = Boolean(opciones && opciones.forzarBot);
       const nomPeriodo = (document.getElementById('nom_periodo') || {}).value || 'mes';
       const nomInst = (document.getElementById('nom_instructor') || {}).value || 'TODOS';
       const inasPeriodo = (document.getElementById('inas_periodo') || {}).value || 'todo';
@@ -6414,9 +6417,10 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
         periodo_mantenimientos: pesvPeriodo,
         placa_mantenimientos: pesvPlaca,
       });
+      if (forzarBot) qs.set('forzar', '1');
 
       const reqKey = qs.toString();
-      if (_BOT_OVERVIEW_INFLIGHT && _BOT_OVERVIEW_INFLIGHT.key === reqKey) {
+      if (!forzarBot && _BOT_OVERVIEW_INFLIGHT && _BOT_OVERVIEW_INFLIGHT.key === reqKey) {
         return _BOT_OVERVIEW_INFLIGHT.promise;
       }
 
@@ -6535,7 +6539,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
           renderizarTablaHojaRunt();
         }
         if (!omitirRunt && (forzarRunt || !RUNT_SHEET_DATA)) {
-          cargarPanoramaRuntDigital(forzarRunt);
+          await cargarPanoramaRuntDigital(forzarRunt);
         }
       } catch (err) {
         console.error('Error cargando panorama del bot:', err);
@@ -6981,6 +6985,13 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
 
         poblarOpcionesFiltrosRunt();
         actualizarKpisYContadoresRunt();
+
+        const bLimpTop = document.getElementById('cnt_btn_limpiar_norunt');
+        if (bLimpTop) {
+          const yaPracCnt = (data.no_runt || []).filter(nr => evaluarEstadoPracticaNoRunt(nr).yaEnPractica).length;
+          bLimpTop.textContent = String(yaPracCnt);
+          bLimpTop.className = yaPracCnt > 0 ? 'badge badge-danger' : 'badge';
+        }
 
         renderizarTablaHojaRunt();
         // Refrescar tabla superior (Imagen 1) para excluir automáticamente alumnos que ya existen en la hoja Practica RUNT
@@ -7648,9 +7659,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
             <button type="button" class="btn btn-outline" style="padding:2px 8px; font-size:11px; ${pillStyle('REGISTRADO_FALTA')}" onclick="cambiarSubfiltroNoRunt('REGISTRADO_FALTA')">🆕 REGISTRADO falta Practica (${cntRegFalta})</button>
             <button type="button" class="btn btn-outline" style="padding:2px 8px; font-size:11px; ${pillStyle('YA_EN_PRACTICA')}" onclick="cambiarSubfiltroNoRunt('YA_EN_PRACTICA')">✅ Ya en Practica (${cntYaPrac})</button>
             <button type="button" class="btn btn-outline" style="padding:2px 8px; font-size:11px; ${pillStyle('SIN_REGISTRO')}" onclick="cambiarSubfiltroNoRunt('SIN_REGISTRO')">🚫 Sin Registro (${cntSinReg})</button>
-            ${cntYaPrac > 0
-              ? `<button type="button" class="btn btn-danger" style="padding:3px 10px; font-size:11px; font-weight:700; margin-left:auto;" title="Elimina de la pestaña 'No runt' las filas cuyos alumnos ya tienen todas sus categorías en 'Practica' (conserva combos incompletos)" onclick="limpiarNoRuntYaEnPractica(${cntYaPrac})">🧹 Limpiar ya pasados (${cntYaPrac})</button>`
-              : ''}
+            <button type="button" class="btn ${cntYaPrac > 0 ? 'btn-danger' : 'btn-outline'}" style="padding:3px 10px; font-size:11px; font-weight:700; margin-left:auto;" title="Elimina de la pestaña 'No runt' las filas cuyos alumnos ya tienen todas sus categorías en 'Practica' (conserva combos incompletos)" onclick="limpiarNoRuntYaEnPractica(${cntYaPrac})">🧹 Limpiar ya pasados (${cntYaPrac})</button>
           </div>
         `;
         thead.innerHTML = `<tr>
@@ -8190,19 +8199,60 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
       }
     }
 
-    async function limpiarNoRuntYaEnPractica(cntEsperado = 0) {
+    async function sincronizarBotYRuntEnVivo(btnEl) {
+      const btn = btnEl || document.getElementById('btnSyncBotYRunt');
+      const toast = document.getElementById('clasesStatusToast');
+      const prevTxt = btn ? btn.textContent : '🔄 Sincronizar con Bot y RUNT';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Sincronizando...';
+      }
+      if (toast) {
+        toast.className = 'status-toast ok';
+        toast.textContent = '⏳ Leyendo en vivo Google Sheets (Bot + Practica + No runt)...';
+      }
+      try {
+        await cargarBotOverview({ forzarBot: true, forzarRunt: true });
+        const hora = new Date().toLocaleTimeString('es-CO', { hour12: false });
+        const pendTxt = (document.getElementById('cnt_cl_runt_pend') || {}).textContent || '0';
+        const limpTxt = (document.getElementById('cnt_btn_limpiar_norunt') || {}).textContent || '0';
+        if (toast) {
+          toast.className = 'status-toast ok';
+          toast.textContent = `✅ Sincronizado en vivo (${hora}) • Faltan en Hoja RUNT: ${pendTxt} • Listos para limpiar en "No runt": ${limpTxt}`;
+        }
+      } catch (err) {
+        if (toast) {
+          toast.className = 'status-toast err';
+          toast.textContent = '❌ Error sincronizando con Bot y RUNT: ' + err;
+        }
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = prevTxt;
+        }
+      }
+    }
+
+    async function limpiarNoRuntYaEnPractica(cntEsperado = null) {
+      const cntCalc = cntEsperado !== null && cntEsperado !== undefined
+        ? Number(cntEsperado)
+        : ((RUNT_SHEET_DATA && Array.isArray(RUNT_SHEET_DATA.no_runt))
+            ? RUNT_SHEET_DATA.no_runt.filter(nr => evaluarEstadoPracticaNoRunt(nr).yaEnPractica).length
+            : 0);
       const okConfirm = confirm(
         `🧹 LIMPIAR PESTAÑA "No runt" (GOOGLE SHEETS)\n\n` +
-        `Se eliminarán de la pestaña "No runt" las ${cntEsperado || ''} fila(s) cuyos alumnos YA tienen TODAS sus categorías registradas en la pestaña "Practica".\n\n` +
+        `Se revisará en vivo la pestaña "No runt" y se eliminarán las ${cntCalc > 0 ? cntCalc + ' ' : ''}fila(s) cuyos alumnos YA tienen TODAS sus categorías registradas en la pestaña "Practica".\n\n` +
         `• Los combos (ej. A2 - B1) donde todavía falte alguna categoría se conservarán seguros.\n\n` +
         `¿Confirmas ejecutar esta limpieza ahora?`
       );
       if (!okConfirm) return;
       const toast = document.getElementById('runtSheetToast');
-      if (toast) {
-        toast.className = 'status-toast ok';
-        toast.textContent = '⏳ Limpiando filas de "No runt" que ya están en "Practica"...';
-      }
+      const clasesToast = document.getElementById('clasesStatusToast');
+      const setMsg = (ok, txt) => {
+        if (toast) { toast.className = ok ? 'status-toast ok' : 'status-toast err'; toast.textContent = txt; }
+        if (clasesToast) { clasesToast.className = ok ? 'status-toast ok' : 'status-toast err'; clasesToast.textContent = txt; }
+      };
+      setMsg(true, '⏳ Limpiando filas de "No runt" que ya están en "Practica"...');
       try {
         const res = await fetch('/api/bot/action', {
           method: 'POST',
@@ -8212,18 +8262,18 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
         const data = await res.json();
         if (!data || !data.ok) {
           const errMsg = (data && data.message) || 'No se pudo limpiar la pestaña No runt.';
-          if (toast) { toast.className = 'status-toast err'; toast.textContent = '❌ ' + errMsg; }
+          setMsg(false, '❌ ' + errMsg);
           alert('❌ ' + errMsg);
           return;
         }
-        if (toast) { toast.className = 'status-toast ok'; toast.textContent = data.message || '✅ Limpieza completada.'; }
+        setMsg(true, data.message || '✅ Limpieza completada.');
         await Promise.all([
           cargarPanoramaRuntDigital(true),
           cargarBotOverview({ omitirRunt: true }),
         ]);
         alert(data.message || '✅ Limpieza completada.');
       } catch (err) {
-        if (toast) { toast.className = 'status-toast err'; toast.textContent = '❌ Error limpiando No runt: ' + err; }
+        setMsg(false, '❌ Error limpiando No runt: ' + err);
         alert('❌ Error de conexión al limpiar No runt: ' + err);
       }
     }
@@ -8873,10 +8923,12 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
 
     async function cambiarEstadoRuntWeb(cedula, nombre, categoria, nuevoEstadoRunt) {
       const toast = document.getElementById('alumnoToast');
-      if (toast) {
-        toast.className = 'status-toast ok';
-        toast.textContent = `⏳ Actualizando estado RUNT de ${nombre} (${categoria}) a "${nuevoEstadoRunt}"...`;
-      }
+      const clasesToast = document.getElementById('clasesStatusToast');
+      const setMsg = (ok, txt) => {
+        if (toast) { toast.className = ok ? 'status-toast ok' : 'status-toast err'; toast.textContent = txt; }
+        if (clasesToast) { clasesToast.className = ok ? 'status-toast ok' : 'status-toast err'; clasesToast.textContent = txt; }
+      };
+      setMsg(true, `⏳ Actualizando estado RUNT de ${nombre || cedula} (${categoria}) a "${nuevoEstadoRunt}"...`);
       try {
         const res = await fetch('/api/bot/action', {
           method: 'POST',
@@ -8892,16 +8944,10 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
         const rawTxt = await res.text();
         let data = {};
         try { data = JSON.parse(rawTxt); } catch (_) { data = { ok: false, message: rawTxt.slice(0, 180) }; }
-        if (toast) {
-          toast.className = data.ok ? 'status-toast ok' : 'status-toast err';
-          toast.textContent = (data.ok ? '✅ ' : '❌ ') + (data.message || 'Estado RUNT actualizado.');
-        }
-        if (data.ok) await cargarBotOverview();
+        setMsg(Boolean(data.ok), (data.ok ? '✅ ' : '❌ ') + (data.message || 'Estado RUNT actualizado.'));
+        if (data.ok) await cargarBotOverview({ forzarBot: true, forzarRunt: true });
       } catch (err) {
-        if (toast) {
-          toast.className = 'status-toast err';
-          toast.textContent = '❌ Error actualizando RUNT: ' + err;
-        }
+        setMsg(false, '❌ Error actualizando RUNT: ' + err);
       }
     }
 
@@ -11403,6 +11449,12 @@ class AuditorWebHandler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/bot/overview"):
             parsed = urllib.parse.urlparse(self.path)
             qs = urllib.parse.parse_qs(parsed.query)
+            if (qs.get("forzar", ["0"])[0] or "0").strip() == "1":
+                try:
+                    with clases_core.sheets_service._cache_lock:
+                        clases_core.sheets_service._cache_lecturas.clear()
+                except Exception:
+                    pass
             p_nomina = (qs.get("periodo_nomina", ["mes"])[0] or "mes").strip()
             inst_nomina = (qs.get("instructor_nomina", ["TODOS"])[0] or "TODOS").strip()
             p_inas = (qs.get("periodo_inasistencias", ["todo"])[0] or "todo").strip()
