@@ -980,15 +980,203 @@ class RuntControlService:
         except Exception as exc_sync:
             logger.warning("Aviso sincronizando estado RUNT hacia hoja Alumnos del Bot: %s", exc_sync)
 
+        # Si se guardó en Google Sheets (nuevo registro en Practica o solicitado explícitamente),
+        # eliminar automáticamente la(s) fila(s) del alumno en la pestaña 'No runt' (protegiendo combos A2-B1)
+        no_runt_eliminadas = 0
+        no_runt_pendientes_combo: List[str] = []
+        debe_limpiar_nr = bool(payload.get("limpiar_no_runt")) or bool(prep["es_nuevo"])
+        if guardado_sheets and debe_limpiar_nr:
+            try:
+                res_limp = self._limpiar_no_runt_para_alumno(
+                    cedula=prep["cedula"],
+                    nombre=prep["nombre"],
+                )
+                no_runt_eliminadas = int(res_limp.get("eliminadas") or 0)
+                no_runt_pendientes_combo = list(res_limp.get("pendientes_combo") or [])
+            except Exception as exc_nr:
+                logger.warning("Aviso limpiando alumno en pestaña 'No runt': %s", exc_nr)
+
+        extra_nr_msg = ""
+        if no_runt_eliminadas > 0:
+            extra_nr_msg = f" • 🧹 Eliminado automáticamente de 'No runt' ({no_runt_eliminadas} fila{'s' if no_runt_eliminadas != 1 else ''})"
+        elif no_runt_pendientes_combo:
+            extra_nr_msg = f" • ℹ️ Conservado en 'No runt' (aún falta pasar: {', '.join(no_runt_pendientes_combo)})"
+
         return {
             "ok": True,
             "fila": fila_idx,
             "guardado_google_sheets": guardado_sheets,
+            "no_runt_eliminadas": no_runt_eliminadas,
+            "no_runt_pendientes_combo": no_runt_pendientes_combo,
             "message": (
                 f"✅ {prep['nombre'] or prep['cedula']} ({prep['categoria']}) actualizado: Teoría={prep['teoria']}, Taller={prep['taller']}, Práctica={prep['practica']} "
                 f"(Total: {prep['total_cargadas']} h) • {prep['act_1']}"
                 + (" [Sincronizado en Google Sheets RUNT]" if guardado_sheets else " [Guardado en base activa y sincronizado con Módulo 2]")
+                + extra_nr_msg
             ),
+        }
+
+    def _construir_indice_practica(self, filas_practica: List[List[str]]) -> Tuple[set, set]:
+        """Devuelve conjuntos (doc_cats, nom_cats) de alumnos existentes en la pestaña 'Practica'."""
+        doc_cats: set = set()
+        nom_cats: set = set()
+        for r in (filas_practica[1:] if len(filas_practica) >= 2 else []):
+            nom = str(r[0]).strip() if len(r) > 0 else ""
+            ced = _limpiar_cedula(r[1] if len(r) > 1 else "")
+            cat = _normalizar_cat_runt(r[2] if len(r) > 2 else "")
+            if not nom and not ced:
+                continue
+            d_k = _norm(ced)
+            n_k = _norm(clases_core.limpiar_solo_nombre_persona(nom) or nom)
+            if d_k and cat:
+                doc_cats.add((d_k, cat))
+            if n_k and cat:
+                nom_cats.add((n_k, cat))
+        return doc_cats, nom_cats
+
+    def _eliminar_filas_no_runt_en_sheets(self, filas_a_borrar: List[int]) -> int:
+        """
+        Elimina filas específicas (1-indexed, >= 2) de la pestaña 'No runt' de abajo hacia arriba
+        para no correr índices. Si la hoja usa Tablas de Google Sheets y no permite borrar la última
+        fila de datos, limpia las celdas A..I como respaldo seguro.
+        """
+        indices = sorted({int(f) for f in filas_a_borrar if int(f) >= 2}, reverse=True)
+        if not indices:
+            return 0
+        ws_nr = self._obtener_ws_en_vivo(TAB_NO_RUNT)
+        if ws_nr is None:
+            return 0
+
+        eliminadas = 0
+        for f_idx in indices:
+            try:
+                ws_nr.delete_rows(f_idx)
+                eliminadas += 1
+            except Exception as exc_del:
+                logger.warning("Aviso delete_rows(%d) en 'No runt' (usando limpieza de celdas): %s", f_idx, exc_del)
+                try:
+                    ws_nr.update(
+                        values=[[""] * 9],
+                        range_name=f"A{f_idx}:I{f_idx}",
+                        value_input_option="USER_ENTERED",
+                    )
+                    eliminadas += 1
+                except Exception as exc_clr:
+                    logger.warning("No se pudo limpiar fila %d en 'No runt': %s", f_idx, exc_clr)
+
+        if eliminadas > 0:
+            with self._lock:
+                self._cache_lecturas.pop(TAB_NO_RUNT, None)
+                self._memoria_hojas.pop(TAB_NO_RUNT, None)
+        return eliminadas
+
+    def _limpiar_no_runt_para_alumno(self, cedula: str, nombre: str) -> Dict[str, Any]:
+        """
+        Revisa si el alumno (cedula/nombre) está en la pestaña 'No runt'.
+        Si TODAS las categorías de esa fila ya existen en 'Practica', elimina la fila automáticamente.
+        Si es un combo (ej. A2 - B1) y todavía falta alguna categoría en 'Practica', la conserva segura.
+        """
+        ced_obj = _norm(_limpiar_cedula(cedula))
+        nom_obj = _norm(clases_core.limpiar_solo_nombre_persona(nombre) or nombre)
+        if not ced_obj and not nom_obj:
+            return {"eliminadas": 0, "filas_eliminadas": [], "pendientes_combo": []}
+
+        filas_prac = self._obtener_filas_pestana(TAB_PRACTICA, forzar=False)
+        filas_nr = self._obtener_filas_pestana(TAB_NO_RUNT, forzar=True)
+        if not filas_nr or len(filas_nr) < 2:
+            return {"eliminadas": 0, "filas_eliminadas": [], "pendientes_combo": []}
+
+        doc_cats, nom_cats = self._construir_indice_practica(filas_prac)
+
+        filas_a_borrar: List[int] = []
+        pendientes_combo: List[str] = []
+        for idx_f, r in enumerate(filas_nr[1:], start=2):
+            nom_r = str(r[1]).strip() if len(r) > 1 else ""
+            ced_r = _limpiar_cedula(r[2] if len(r) > 2 else "")
+            if not nom_r and not ced_r:
+                continue
+            d_r = _norm(ced_r)
+            n_r = _norm(clases_core.limpiar_solo_nombre_persona(nom_r) or nom_r)
+            coincide = (ced_obj and d_r and ced_obj == d_r) or (not ced_obj and nom_obj and n_r and nom_obj == n_r)
+            if not coincide and nom_obj and n_r and nom_obj == n_r and (not ced_obj or not d_r):
+                coincide = True
+            if not coincide:
+                continue
+
+            cat_raw = str(r[3]).strip().upper() if len(r) > 3 else "A2"
+            cats_nr = self._dividir_categorias_no_runt(cat_raw)
+            faltan = [
+                c for c in cats_nr
+                if not ((d_r and (d_r, c) in doc_cats) or (n_r and (n_r, c) in nom_cats))
+            ]
+            if not faltan:
+                filas_a_borrar.append(idx_f)
+            else:
+                for cf in faltan:
+                    if cf not in pendientes_combo:
+                        pendientes_combo.append(cf)
+
+        eliminadas = self._eliminar_filas_no_runt_en_sheets(filas_a_borrar)
+        return {
+            "eliminadas": eliminadas,
+            "filas_eliminadas": filas_a_borrar,
+            "pendientes_combo": pendientes_combo,
+        }
+
+    def limpiar_no_runt_ya_en_practica(self) -> Dict[str, Any]:
+        """
+        Escanea toda la pestaña 'No runt' y elimina las filas cuyos alumnos ya tienen TODAS
+        sus categorías registradas en 'Practica' (incluyendo duplicados). Conserva combos incompletos.
+        """
+        self._precargar_pestanas_batch([TAB_PRACTICA, TAB_NO_RUNT], forzar=True)
+        filas_prac = self._obtener_filas_pestana(TAB_PRACTICA, forzar=False)
+        filas_nr = self._obtener_filas_pestana(TAB_NO_RUNT, forzar=False)
+        if not filas_nr or len(filas_nr) < 2:
+            return {"ok": True, "eliminadas": 0, "alumnos": [], "message": "La pestaña 'No runt' no tiene registros para limpiar."}
+
+        doc_cats, nom_cats = self._construir_indice_practica(filas_prac)
+        filas_a_borrar: List[int] = []
+        alumnos_limpiados: List[str] = []
+        combos_conservados = 0
+
+        for idx_f, r in enumerate(filas_nr[1:], start=2):
+            nom_r = str(r[1]).strip() if len(r) > 1 else ""
+            ced_r = _limpiar_cedula(r[2] if len(r) > 2 else "")
+            if not nom_r and not ced_r:
+                continue
+            d_r = _norm(ced_r)
+            n_r = _norm(clases_core.limpiar_solo_nombre_persona(nom_r) or nom_r)
+            cat_raw = str(r[3]).strip().upper() if len(r) > 3 else "A2"
+            cats_nr = self._dividir_categorias_no_runt(cat_raw)
+            en_prac = [
+                c for c in cats_nr
+                if (d_r and (d_r, c) in doc_cats) or (n_r and (n_r, c) in nom_cats)
+            ]
+            faltan = [c for c in cats_nr if c not in en_prac]
+            if en_prac and not faltan:
+                filas_a_borrar.append(idx_f)
+                alumnos_limpiados.append(f"{nom_r or ced_r} ({cat_raw})")
+            elif en_prac and faltan:
+                combos_conservados += 1
+
+        if not filas_a_borrar:
+            extra_c = f" ({combos_conservados} combo(s) conservado(s) por categoría pendiente)" if combos_conservados else ""
+            return {
+                "ok": True,
+                "eliminadas": 0,
+                "alumnos": [],
+                "combos_conservados": combos_conservados,
+                "message": f"✅ No había filas completas ya pasadas a 'Practica' pendientes por borrar en 'No runt'{extra_c}.",
+            }
+
+        eliminadas = self._eliminar_filas_no_runt_en_sheets(filas_a_borrar)
+        extra_c = f" • {combos_conservados} combo(s) conservado(s) por categoría pendiente." if combos_conservados else ""
+        return {
+            "ok": True,
+            "eliminadas": eliminadas,
+            "alumnos": alumnos_limpiados,
+            "combos_conservados": combos_conservados,
+            "message": f"🧹 Se eliminaron {eliminadas} fila(s) de 'No runt' que ya estaban en 'Practica': {', '.join(alumnos_limpiados[:5])}{'...' if len(alumnos_limpiados) > 5 else ''}.{extra_c}",
         }
 
     def cambiar_estado_no_runt(self, fila_idx: int, nuevo_estado: str = "REGISTRADO", novedad: str = "") -> Dict[str, Any]:

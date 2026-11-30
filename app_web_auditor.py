@@ -604,7 +604,7 @@ HTML_EVALUACION_PUBLICA = r"""<!DOCTYPE html>
       </div>
 
       <div class="card">
-        <div class="q-title">👨‍🏫 Selecciona al instructor que dictó tu clase <span class="req">*</span></div>
+        <div class="q-title" id="profCardTitle">👨‍🏫 Selecciona al instructor o profesor que dictó tu clase <span class="req">*</span></div>
         <div id="profListWrap" class="prof-grid">
           <div style="color:#94a3b8; font-size:13px;">Cargando instructores activos...</div>
         </div>
@@ -648,7 +648,7 @@ HTML_EVALUACION_PUBLICA = r"""<!DOCTYPE html>
     }
 
     function obtenerPreguntasModalidadActual() {
-      if (!CONFIG_EVAL) return [];
+      if (!CONFIG_EVAL || !MODALIDAD_SEL) return [];
       const mapa = CONFIG_EVAL.preguntas_por_modalidad || {};
       return mapa[MODALIDAD_SEL] || CONFIG_EVAL.preguntas || [];
     }
@@ -659,17 +659,36 @@ HTML_EVALUACION_PUBLICA = r"""<!DOCTYPE html>
       const done = Object.keys(RESPUESTAS_SEL).length;
       const lbl = document.getElementById('progLabel');
       const fill = document.getElementById('progFill');
-      if (lbl) lbl.textContent = `Progreso: ${done} / ${tot} preguntas`;
-      if (fill) fill.style.width = Math.round((done / Math.max(1, tot)) * 100) + '%';
+      if (lbl) lbl.textContent = MODALIDAD_SEL ? `Progreso: ${done} / ${tot} preguntas` : 'Paso 1: Elige el tipo de clase arriba';
+      if (fill) fill.style.width = MODALIDAD_SEL ? (Math.round((done / Math.max(1, tot)) * 100) + '%') : '0%';
     }
 
     function renderizarPreguntasModalidad() {
       const pWrap = document.getElementById('preguntasWrap');
       if (!pWrap || !CONFIG_EVAL) return;
-      const pregs = obtenerPreguntasModalidadActual();
-      // Si el usuario cambió de modalidad, reiniciar las respuestas que no coincidan exactamente
+      // Si el usuario cambió de modalidad o aún no eligió, reiniciar respuestas
       Object.keys(RESPUESTAS_SEL).forEach(k => delete RESPUESTAS_SEL[k]);
-      pWrap.innerHTML = pregs.map(p => {
+      if (!MODALIDAD_SEL) {
+        pWrap.innerHTML = `<div class="card" style="text-align:center; border-style:dashed; border-color:#38bdf8; background:rgba(56,189,248,0.08); padding:22px 16px;">
+          <div style="font-size:28px; margin-bottom:6px;">👆</div>
+          <div style="font-size:14.5px; font-weight:700; color:#e0f2fe; margin-bottom:4px;">Primero selecciona arriba qué tipo de clase recibiste hoy</div>
+          <div style="font-size:12.5px; color:#94a3b8;">Elige <b>🚗 Clase Práctica</b>, <b>📘 Clase Teórica</b> o <b>🔧 Taller</b> para desplegar las 10 preguntas exactas de tu clase.</div>
+        </div>`;
+        actualizarProgreso();
+        return;
+      }
+      const pregs = obtenerPreguntasModalidadActual();
+      const modBanner = MODALIDAD_SEL === 'PRACTICA'
+        ? { ico: '🚗', txt: 'Evaluando: Clase Práctica (Pista / Vía / Vehículo)', col: '#38bdf8', bg: 'rgba(56,189,248,0.12)' }
+        : (MODALIDAD_SEL === 'TEORIA'
+          ? { ico: '📘', txt: 'Evaluando: Clase Teórica (Salón / Normas)', col: '#a78bfa', bg: 'rgba(167,139,250,0.12)' }
+          : { ico: '🔧', txt: 'Evaluando: Taller (Mecánica / Práctico)', col: '#fbbf24', bg: 'rgba(251,191,36,0.12)' });
+
+      const bannerHtml = `<div style="margin-bottom:12px; padding:10px 14px; border-radius:10px; border:1px solid ${modBanner.col}; background:${modBanner.bg}; color:#f8fafc; font-size:13px; font-weight:700; display:flex; align-items:center; gap:8px;">
+        <span>${modBanner.ico}</span><span>${modBanner.txt}</span>
+      </div>`;
+
+      pWrap.innerHTML = bannerHtml + pregs.map(p => {
         const optsHtml = (p.opciones || []).map(o => {
           const safeVal = escH(o.texto);
           const badge = o.nivel >= 5 ? '🟢' : (o.nivel >= 4 ? '🔵' : (o.nivel >= 3 ? '🟡' : '🔴'));
@@ -687,18 +706,35 @@ HTML_EVALUACION_PUBLICA = r"""<!DOCTYPE html>
     }
 
     function seleccionarModalidad(modId, cardEl) {
-      MODALIDAD_SEL = modId;
+      MODALIDAD_SEL = ['PRACTICA', 'TEORIA', 'TALLER'].includes(modId) ? modId : '';
       document.querySelectorAll('#modListWrap .opt-card').forEach(c => {
-        const isMe = c.getAttribute('data-mod') === modId;
+        const isMe = Boolean(MODALIDAD_SEL) && c.getAttribute('data-mod') === MODALIDAD_SEL;
         c.classList.toggle('selected', isMe);
         const r = c.querySelector('input[type="radio"]');
         if (r) r.checked = isMe;
       });
       const hint = document.getElementById('modHint');
       if (hint) {
-        if (modId === 'PRACTICA') hint.textContent = '🚗 Preguntas adaptadas para clase práctica en pista/vía y vehículo.';
-        else if (modId === 'TEORIA') hint.textContent = '📘 Preguntas adaptadas para clase teórica en salón y material de apoyo.';
-        else if (modId === 'TALLER') hint.textContent = '🔧 Preguntas adaptadas para taller práctico y equipos.';
+        if (MODALIDAD_SEL === 'PRACTICA') {
+          hint.style.color = '#93c5fd';
+          hint.textContent = '🚗 Preguntas adaptadas para clase práctica en pista/vía y vehículo.';
+        } else if (MODALIDAD_SEL === 'TEORIA') {
+          hint.style.color = '#ddd6fe';
+          hint.textContent = '📘 Preguntas adaptadas para clase teórica en salón y material de apoyo.';
+        } else if (MODALIDAD_SEL === 'TALLER') {
+          hint.style.color = '#fde68a';
+          hint.textContent = '🔧 Preguntas adaptadas para taller práctico, herramientas y equipos.';
+        } else {
+          hint.style.color = '#fde047';
+          hint.textContent = '⚠️ Selecciona una opción arriba para ver las preguntas correspondientes a tu clase.';
+        }
+      }
+      const profTitle = document.getElementById('profCardTitle');
+      if (profTitle) {
+        if (MODALIDAD_SEL === 'PRACTICA') profTitle.innerHTML = '👨‍🏫 Selecciona al instructor que dictó tu clase práctica <span class="req">*</span>';
+        else if (MODALIDAD_SEL === 'TEORIA') profTitle.innerHTML = '👨‍🏫 Selecciona al profesor que dictó tu clase teórica <span class="req">*</span>';
+        else if (MODALIDAD_SEL === 'TALLER') profTitle.innerHTML = '👨‍🏫 Selecciona al instructor que dictó tu taller <span class="req">*</span>';
+        else profTitle.innerHTML = '👨‍🏫 Selecciona al instructor o profesor que dictó tu clase <span class="req">*</span>';
       }
       renderizarPreguntasModalidad();
     }
@@ -753,7 +789,7 @@ HTML_EVALUACION_PUBLICA = r"""<!DOCTYPE html>
           { id: 'TEORIA', label: '📘 Clase Teórica (Salón)' },
           { id: 'TALLER', label: '🔧 Taller' },
         ];
-        MODALIDAD_SEL = ['PRACTICA', 'TEORIA', 'TALLER'].includes(paramMod) ? paramMod : 'PRACTICA';
+        MODALIDAD_SEL = ['PRACTICA', 'TEORIA', 'TALLER'].includes(paramMod) ? paramMod : '';
         if (modWrap) {
           modWrap.innerHTML = mods.map(m => {
             const isSel = m.id === MODALIDAD_SEL;
@@ -2568,7 +2604,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
               <option value="C1">C1 (F-62)</option>
               <option value="RECAT_C1">RECAT_C1 (F-62)</option>
             </select>
-            <button type="button" class="btn btn-outline" onclick="cargarBotOverview()">🔄 Sincronizar con Bot</button>
+            <button type="button" class="btn btn-outline" onclick="cargarBotOverview({ forzarRunt: true })">🔄 Sincronizar con Bot y RUNT</button>
           </div>
         </div>
 
@@ -4330,6 +4366,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
               <button type="button" class="btn btn-success" style="padding:6px 11px; font-size:12px; font-weight:700;" onclick="copiarLinkEvaluacionDocente('')">📋 Copiar Link</button>
               <button type="button" class="btn btn-outline" style="padding:6px 10px; font-size:11.5px; border-color:#38bdf8; color:#bae6fd;" onclick="copiarLinkEvaluacionDocente('PRACTICA')">🚗 Link Práctica</button>
               <button type="button" class="btn btn-outline" style="padding:6px 10px; font-size:11.5px; border-color:#a78bfa; color:#ddd6fe;" onclick="copiarLinkEvaluacionDocente('TEORIA')">📘 Link Teoría</button>
+              <button type="button" class="btn btn-outline" style="padding:6px 10px; font-size:11.5px; border-color:#fbbf24; color:#fde68a;" onclick="copiarLinkEvaluacionDocente('TALLER')">🔧 Link Taller</button>
               <a id="evalFormOpenLink" href="/evaluar" target="_blank" class="btn btn-primary" style="padding:6px 12px; font-size:12px; text-decoration:none;">📝 Probar Formulario</a>
               <a id="evalSheetOpenLink" href="https://docs.google.com/spreadsheets/d/1F6Sxe_csVal4EIOOBGXZlryxSPXutbRDJpcIJczPdtU/edit" target="_blank" class="btn btn-outline" style="padding:6px 12px; font-size:12px; text-decoration:none;">📊 Hoja Respuestas</a>
             </div>
@@ -6361,6 +6398,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
 
     async function cargarBotOverview(opciones = {}) {
       const omitirRunt = Boolean(opciones && opciones.omitirRunt);
+      const forzarRunt = Boolean(opciones && opciones.forzarRunt);
       const nomPeriodo = (document.getElementById('nom_periodo') || {}).value || 'mes';
       const nomInst = (document.getElementById('nom_instructor') || {}).value || 'TODOS';
       const inasPeriodo = (document.getElementById('inas_periodo') || {}).value || 'todo';
@@ -6496,8 +6534,8 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
           actualizarKpisYContadoresRunt();
           renderizarTablaHojaRunt();
         }
-        if (!omitirRunt && !RUNT_SHEET_DATA) {
-          cargarPanoramaRuntDigital(false);
+        if (!omitirRunt && (forzarRunt || !RUNT_SHEET_DATA)) {
+          cargarPanoramaRuntDigital(forzarRunt);
         }
       } catch (err) {
         console.error('Error cargando panorama del bot:', err);
@@ -7610,6 +7648,9 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
             <button type="button" class="btn btn-outline" style="padding:2px 8px; font-size:11px; ${pillStyle('REGISTRADO_FALTA')}" onclick="cambiarSubfiltroNoRunt('REGISTRADO_FALTA')">🆕 REGISTRADO falta Practica (${cntRegFalta})</button>
             <button type="button" class="btn btn-outline" style="padding:2px 8px; font-size:11px; ${pillStyle('YA_EN_PRACTICA')}" onclick="cambiarSubfiltroNoRunt('YA_EN_PRACTICA')">✅ Ya en Practica (${cntYaPrac})</button>
             <button type="button" class="btn btn-outline" style="padding:2px 8px; font-size:11px; ${pillStyle('SIN_REGISTRO')}" onclick="cambiarSubfiltroNoRunt('SIN_REGISTRO')">🚫 Sin Registro (${cntSinReg})</button>
+            ${cntYaPrac > 0
+              ? `<button type="button" class="btn btn-danger" style="padding:3px 10px; font-size:11px; font-weight:700; margin-left:auto;" title="Elimina de la pestaña 'No runt' las filas cuyos alumnos ya tienen todas sus categorías en 'Practica' (conserva combos incompletos)" onclick="limpiarNoRuntYaEnPractica(${cntYaPrac})">🧹 Limpiar ya pasados (${cntYaPrac})</button>`
+              : ''}
           </div>
         `;
         thead.innerHTML = `<tr>
@@ -8117,7 +8158,8 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
             practica: 0,
             cargue_diario: '',
             estado_runt: 'PENDIENTE RUNT',
-            sin_fecha_cargue: true
+            sin_fecha_cargue: true,
+            limpiar_no_runt: true
           })
         });
         const data = await res.json();
@@ -8127,10 +8169,16 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
           alert('❌ Error al pasar a Practica:\n' + errMsg);
           return;
         }
-        const okMsg = data.guardado_google_sheets
+        let extraNr = '';
+        if (Number(data.no_runt_eliminadas || 0) > 0) {
+          extraNr = `\n🧹 Eliminado automáticamente de la pestaña "No runt" (${data.no_runt_eliminadas} fila${Number(data.no_runt_eliminadas) === 1 ? '' : 's'}).`;
+        } else if (Array.isArray(data.no_runt_pendientes_combo) && data.no_runt_pendientes_combo.length > 0) {
+          extraNr = `\nℹ️ Conservado en "No runt" porque aún falta pasar: ${data.no_runt_pendientes_combo.join(', ')}.`;
+        }
+        const okMsg = (data.guardado_google_sheets
           ? `✅ ${nomLimpio} (${catLimpia}) agregado directamente a Google Sheets → Practica (Fila #${data.fila}).`
-          : `✅ ${nomLimpio} (${catLimpia}) agregado en el sistema (Fila #${data.fila}).`;
-        setMsg(true, okMsg);
+          : `✅ ${nomLimpio} (${catLimpia}) agregado en el sistema (Fila #${data.fila}).`) + extraNr;
+        setMsg(true, okMsg.replace(/\n/g, ' • '));
         await Promise.all([
           cargarPanoramaRuntDigital(true),
           cargarBotOverview({ omitirRunt: true }),
@@ -8139,6 +8187,44 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
       } catch (err) {
         setMsg(false, '❌ Error pasando a Practica: ' + err);
         alert('❌ Error de conexión al pasar a Practica: ' + err);
+      }
+    }
+
+    async function limpiarNoRuntYaEnPractica(cntEsperado = 0) {
+      const okConfirm = confirm(
+        `🧹 LIMPIAR PESTAÑA "No runt" (GOOGLE SHEETS)\n\n` +
+        `Se eliminarán de la pestaña "No runt" las ${cntEsperado || ''} fila(s) cuyos alumnos YA tienen TODAS sus categorías registradas en la pestaña "Practica".\n\n` +
+        `• Los combos (ej. A2 - B1) donde todavía falte alguna categoría se conservarán seguros.\n\n` +
+        `¿Confirmas ejecutar esta limpieza ahora?`
+      );
+      if (!okConfirm) return;
+      const toast = document.getElementById('runtSheetToast');
+      if (toast) {
+        toast.className = 'status-toast ok';
+        toast.textContent = '⏳ Limpiando filas de "No runt" que ya están en "Practica"...';
+      }
+      try {
+        const res = await fetch('/api/bot/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'runt_limpiar_no_runt' })
+        });
+        const data = await res.json();
+        if (!data || !data.ok) {
+          const errMsg = (data && data.message) || 'No se pudo limpiar la pestaña No runt.';
+          if (toast) { toast.className = 'status-toast err'; toast.textContent = '❌ ' + errMsg; }
+          alert('❌ ' + errMsg);
+          return;
+        }
+        if (toast) { toast.className = 'status-toast ok'; toast.textContent = data.message || '✅ Limpieza completada.'; }
+        await Promise.all([
+          cargarPanoramaRuntDigital(true),
+          cargarBotOverview({ omitirRunt: true }),
+        ]);
+        alert(data.message || '✅ Limpieza completada.');
+      } catch (err) {
+        if (toast) { toast.className = 'status-toast err'; toast.textContent = '❌ Error limpiando No runt: ' + err; }
+        alert('❌ Error de conexión al limpiar No runt: ' + err);
       }
     }
 
@@ -10101,7 +10187,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
       const modFin = modalidad || (nombreAlumno ? 'PRACTICA' : '');
       const url = obtenerUrlFormularioEvaluacion(nombreAlumno, instSel, modFin);
       const toast = document.getElementById('evalGlobalToast');
-      const etq = nombreAlumno ? `personalizado para ${nombreAlumno} ` : (modalidad === 'PRACTICA' ? 'de Práctica ' : (modalidad === 'TEORIA' ? 'de Teoría ' : ''));
+      const etq = nombreAlumno ? `personalizado para ${nombreAlumno} ` : (modalidad === 'PRACTICA' ? 'de Práctica ' : (modalidad === 'TEORIA' ? 'de Teoría ' : (modalidad === 'TALLER' ? 'de Taller ' : '')));
       try {
         await navigator.clipboard.writeText(url);
         if (toast) {
@@ -12241,6 +12327,16 @@ class AuditorWebHandler(BaseHTTPRequestHandler):
                 nov_nr = str(payload.get("novedad", "")).strip()
                 res_nr = runt_control_cea.runt_service.cambiar_estado_no_runt(fila_nr, est_nr, nov_nr)
                 self._send_json(res_nr)
+                return
+
+            if action == "runt_limpiar_no_runt":
+                res_lnr = runt_control_cea.runt_service.limpiar_no_runt_ya_en_practica()
+                _registrar_bitacora_empleado(
+                    u_sesion["username"], u_sesion["nombre"], u_sesion["rol"],
+                    "LIMPIAR_NO_RUNT",
+                    res_lnr.get("message", "Limpió filas ya pasadas en pestaña No runt")
+                )
+                self._send_json(res_lnr)
                 return
 
             if action == "runt_sincronizar_bot":
