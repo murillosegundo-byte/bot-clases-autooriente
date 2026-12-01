@@ -40,6 +40,10 @@ import crm_whatsapp_cea
 import runt_control_cea
 import evaluacion_pedagogica_cea
 import observatorio_vial_cea
+try:
+    import malla_academica_cea as malla_academica
+except ImportError:
+    import malla_academica
 
 
 def _parse_multipart_binary(content_type: str, raw_body: bytes) -> Dict[str, Tuple[Optional[str], bytes]]:
@@ -116,14 +120,15 @@ MODULOS_CATALOGO = [
     {"id": "mod_whatsapp", "corto": "8. WhatsApp IA", "icono": "💬"},
     {"id": "mod_empleados", "corto": "9. Empleados y Permisos", "icono": "👥"},
     {"id": "mod_evaluacion", "corto": "10. Evaluación y Progreso", "icono": "⭐"},
+    {"id": "mod_malla_teorica", "corto": "11. Malla Teórica 8 Días", "icono": "🗓️"},
 ]
 
 
 def _usuarios_por_defecto() -> Dict[str, Dict[str, Any]]:
     todos_mods = [m["id"] for m in MODULOS_CATALOGO]
     # Por seguridad: Recepcionistas y Empleados NO ven mod_cartera (Finanzas privadas $1.334M) ni mod_robot/mod_agenda/mod_whatsapp
-    mods_recepcion = ["mod_clases", "mod_nomina", "mod_inasistencias", "mod_pesv", "mod_evaluacion"]
-    mods_profesores = ["mod_clases", "mod_nomina", "mod_inasistencias", "mod_evaluacion"]
+    mods_recepcion = ["mod_clases", "mod_nomina", "mod_inasistencias", "mod_pesv", "mod_evaluacion", "mod_malla_teorica"]
+    mods_profesores = ["mod_clases", "mod_nomina", "mod_inasistencias", "mod_evaluacion", "mod_malla_teorica"]
     mods_pesv = ["mod_pesv"]
     return {
         AUDITOR_USER.lower(): {
@@ -191,6 +196,8 @@ def _cargar_usuarios_empleados() -> Dict[str, Dict[str, Any]]:
     for uk in ("recepcion", "profesores"):
         if uk in base and "mod_clases" in (base[uk].get("modulos") or []) and "mod_evaluacion" not in (base[uk].get("modulos") or []):
             base[uk]["modulos"] = list(base[uk].get("modulos") or []) + ["mod_evaluacion"]
+        if uk in base and "mod_clases" in (base[uk].get("modulos") or []) and "mod_malla_teorica" not in (base[uk].get("modulos") or []):
+            base[uk]["modulos"] = list(base[uk].get("modulos") or []) + ["mod_malla_teorica"]
     return base
 
 
@@ -2192,6 +2199,10 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
         <span>⭐ 10. Evaluación Docente y Progreso</span>
         <span class="badge badge-warning" id="nav_badge_eval" style="display:none;"></span>
       </button>
+      <button type="button" class="mod-btn" data-mod="mod_malla_teorica" onclick="cambiarModulo('mod_malla_teorica', this)">
+        <span>🗓️ 11. Malla Teórica 8 Días (GCal)</span>
+        <span class="badge badge-success" id="nav_badge_malla" style="display:none;"></span>
+      </button>
     </div>
 
     <!-- ======================================================================= -->
@@ -4119,6 +4130,7 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
               <label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" class="emp-mod-chk" value="mod_whatsapp" style="width:auto;" /> 💬 8. WhatsApp IA & Remarketing</label>
               <label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" class="emp-mod-chk" value="mod_empleados" style="width:auto;" /> 👥 9. Gestión de Empleados</label>
               <label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" class="emp-mod-chk" value="mod_evaluacion" checked style="width:auto;" /> ⭐ 10. Evaluación Docente y Progreso Alumnos</label>
+              <label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" class="emp-mod-chk" value="mod_malla_teorica" checked style="width:auto;" /> 🗓️ 11. Malla Teórica 8 Días (Google Calendar)</label>
             </div>
           </div>
 
@@ -4488,6 +4500,409 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
               </thead>
               <tbody id="evRespuestasTbody"></tbody>
             </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================================================================= -->
+    <!-- MÓDULO 11: MALLA TEÓRICA INTELIGENTE (CICLO 8 DÍAS + GOOGLE CALENDAR)   -->
+    <!-- ======================================================================= -->
+    <div id="mod_malla_teorica" class="mod-section">
+      <style>
+        .malla-grid-wrap { overflow-x:auto; border:1px solid #243554; border-radius:12px; background:#09101d; }
+        .malla-grid-table { width:100%; border-collapse:separate; border-spacing:4px; min-width:980px; }
+        .malla-grid-table th { background:#0f172a; color:#e2e8f0; padding:9px 8px; border-radius:8px; font-size:12px; text-align:center; border:1px solid #1e293b; }
+        .malla-grid-table th.malla-hora-col { width:106px; min-width:106px; text-align:left; color:#94a3b8; }
+        .malla-grid-table td { vertical-align:top; padding:3px; background:#0b1324; border-radius:8px; min-width:128px; border:1px solid #162238; }
+        .malla-grid-table td.malla-hora-cell { background:#0f172a; color:#94a3b8; font-size:11.5px; font-weight:700; padding:8px; vertical-align:middle; text-align:center; border:1px solid #1e293b; }
+        .malla-card { border-radius:8px; padding:7px 8px; margin-bottom:4px; color:#fff; cursor:pointer; transition:transform .12s, box-shadow .12s; border-left:4px solid rgba(255,255,255,.45); box-shadow:0 2px 6px rgba(0,0,0,.25); }
+        .malla-card:hover { transform:translateY(-1px); box-shadow:0 4px 12px rgba(0,0,0,.45); }
+        .malla-card.dimmed { opacity:0.22; filter:grayscale(0.7); }
+        .malla-card.receso-card { background:#475569 !important; border-left-color:#cbd5e1; cursor:default; text-align:center; padding:6px; opacity:.9; }
+        .malla-card-title { font-weight:800; font-size:11.5px; line-height:1.25; margin-bottom:3px; word-break:break-word; }
+        .malla-card-meta { font-size:10.5px; opacity:0.92; display:flex; justify-content:space-between; gap:4px; flex-wrap:wrap; }
+        .malla-semaforo-banner { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; padding:14px 16px; border-radius:12px; margin-bottom:14px; border:1px solid #283a5e; }
+        .malla-sem-VERDE { background:linear-gradient(135deg, rgba(22,163,74,.22), rgba(15,23,42,.95)); border-color:#22c55e; }
+        .malla-sem-AMARILLO { background:linear-gradient(135deg, rgba(234,179,8,.22), rgba(15,23,42,.95)); border-color:#eab308; }
+        .malla-sem-ROJO { background:linear-gradient(135deg, rgba(220,38,38,.25), rgba(15,23,42,.95)); border-color:#ef4444; }
+        .malla-cat-pill { flex:1; min-width:210px; background:#09101d; border:1px solid #243554; border-radius:10px; padding:10px 12px; }
+        .malla-progress-bar { height:7px; border-radius:999px; background:#1e293b; overflow:hidden; margin:6px 0; }
+        .malla-progress-fill { height:100%; border-radius:999px; transition:width .25s; }
+      </style>
+
+      <!-- Barra superior de Sub-pestañas + Acciones Bidireccionales -->
+      <div class="panel" style="margin-bottom:14px; padding:12px 16px;">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="tab-btn active" id="btnMallaTabGrilla" onclick="cambiarSubTabMalla('grilla', this)">
+              📅 Generador & Grilla 8 Días
+            </button>
+            <button type="button" class="tab-btn" id="btnMallaTabCatalogo" onclick="cambiarSubTabMalla('catalogo', this)">
+              📚 Catálogo de Materias
+            </button>
+            <button type="button" class="tab-btn" id="btnMallaTabHistorico" onclick="cambiarSubTabMalla('historico', this)">
+              📜 Histórico Parseado (SQLite)
+            </button>
+            <button type="button" class="tab-btn" id="btnMallaTabConfig" onclick="cambiarSubTabMalla('config', this)">
+              ⚙️ Conexión Google Calendar
+            </button>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <span class="badge badge-info" id="mallaSaStatusBadge">⏳ Verificando Service Account...</span>
+            <button type="button" class="btn btn-outline" style="padding:6px 11px; font-size:12px; border-color:#38bdf8; color:#bae6fd;" onclick="sincronizarHistoricoMalla()">
+              📥 Leer Histórico GCal
+            </button>
+            <button type="button" class="btn btn-primary" style="padding:6px 12px; font-size:12px;" onclick="generarBorradorMalla(false)">
+              🧠 Generar Borrador 8 Días
+            </button>
+            <button type="button" class="btn btn-success" id="btnMallaPublicarTop" style="padding:6px 12px; font-size:12px;" onclick="publicarBorradorMallaGCal(false)">
+              🚀 Publicar a Google Calendar
+            </button>
+          </div>
+        </div>
+        <div id="mallaGlobalToast" class="status-toast" style="margin-top:8px;"></div>
+        <div id="mallaApiAlertBox" style="display:none; margin-top:10px; padding:10px 14px; border-radius:10px; background:rgba(245,158,11,.13); border:1px solid #f59e0b; color:#fde68a; font-size:12.5px;"></div>
+      </div>
+
+      <!-- SUB-TAB 1: GENERADOR CSP + PREVIEW INTERACTIVO DE 8 DÍAS -->
+      <div id="mallaSubGrilla">
+        <!-- Controles del Motor CSP -->
+        <div class="panel" style="margin-bottom:14px;">
+          <div class="panel-title">
+            <span>🧠 Motor de Optimización CSP — Malla Académica Teórica (Máximo 8 Días Hábiles)</span>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline" style="padding:4px 10px; font-size:11.5px; border-color:#a78bfa; color:#ddd6fe;" onclick="cargarPlantillaRealCeaMalla()">
+                🧪 Cargar Semana Real CEA (Referencia)
+              </button>
+              <button type="button" class="btn btn-outline" style="padding:4px 10px; font-size:11.5px;" onclick="generarBorradorMalla(true)">
+                🎲 Generar Alternativa
+              </button>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; align-items:end;">
+            <div>
+              <label class="field-label">📅 Fecha Inicio Ciclo</label>
+              <input type="date" id="mallaFechaInicio" />
+            </div>
+            <div>
+              <label class="field-label">📆 Días Hábiles (Máx. 8)</label>
+              <select id="mallaDiasHabiles">
+                <option value="8" selected>8 días hábiles (Ciclo Estándar)</option>
+                <option value="6">6 días hábiles (Lun–Sáb)</option>
+                <option value="7">7 días hábiles</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">🏫 Salones en Paralelo</label>
+              <select id="mallaNumAulas">
+                <option value="1" selected>1 Salón Teoría (Flujo Real CEA)</option>
+                <option value="2">2 Salones en Paralelo (Sin Duplicados)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">📂 Borrador Activo</label>
+              <select id="mallaSelectBorrador" onchange="seleccionarBorradorMalla(this.value)">
+                <option value="">-- Genera tu primer borrador --</option>
+              </select>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:5px; font-size:12px; padding-bottom:4px;">
+              <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                <input type="checkbox" id="mallaIncluirSabado" checked style="width:auto;" /> Incluir Sábados
+              </label>
+              <label style="display:flex; align-items:center; gap:6px; cursor:pointer;">
+                <input type="checkbox" id="mallaIncluirReceso" checked style="width:auto;" /> Incluir RECESO-12 a 2PM
+              </label>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-primary" style="width:100%; justify-content:center;" onclick="generarBorradorMalla(false)">
+                ⚡ Generar Malla
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SEMÁFORO DE VALIDACIÓN (CONSTRAINT VALIDATOR) -->
+        <div id="mallaSemaforoContainer" style="display:none;">
+          <div id="mallaSemaforoBanner" class="malla-semaforo-banner malla-sem-VERDE">
+            <div>
+              <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                <span id="mallaSemaforoPill" style="font-size:16px; font-weight:800;">🟢 SEMÁFORO VERDE — VALIDADO</span>
+                <span class="badge badge-info" id="mallaScoreBadge">Score CSP: 100/100</span>
+                <span class="badge badge-purple" id="mallaDobleJornadaBadge">Doble Jornada: 80%</span>
+                <span class="badge badge-success" id="mallaEstadoBorradorBadge">BORRADOR</span>
+              </div>
+              <div id="mallaSemaforoSub" style="font-size:12px; color:#cbd5e1; margin-top:4px;">
+                Todas las materias obligatorias de Moto A2, Particular B1 y Público C1 se completan dentro de los 8 días hábiles sin colisiones.
+              </div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <label style="display:flex; align-items:center; gap:5px; font-size:11.5px; color:#cbd5e1; cursor:pointer;">
+                <input type="checkbox" id="mallaLimpiarPrevios" checked style="width:auto;" /> Reemplazar malla previa en GCal
+              </label>
+              <button type="button" class="btn btn-outline" style="padding:6px 10px; font-size:12px;" onclick="revalidarBorradorActual()">
+                🛡️ Revalidar
+              </button>
+              <button type="button" class="btn btn-success" id="btnMallaPublicarMain" style="padding:7px 14px; font-size:12.5px; font-weight:700;" onclick="publicarBorradorMallaGCal(false)">
+                🚀 Confirmar y Publicar en Google Calendar
+              </button>
+            </div>
+          </div>
+
+          <!-- Tarjetas de Cobertura por Categoría -->
+          <div id="mallaCoberturaCategoriasRow" style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px;"></div>
+
+          <!-- Alertas Críticas y Advertencias del Validador -->
+          <div id="mallaAlertasValidatorBox" style="display:none; margin-bottom:12px;"></div>
+        </div>
+
+        <!-- EDITOR RÁPIDO DE SESIÓN (Al hacer clic en cualquier tarjeta de la grilla) -->
+        <div id="mallaEditorSesionPanel" class="panel" style="display:none; margin-bottom:14px; border-color:#38bdf8; background:#0d1a30;">
+          <div class="panel-title">
+            <span id="mallaEditTituloHeader">✏️ Editar Sesión en Grilla</span>
+            <button type="button" class="btn btn-outline" style="padding:3px 9px; font-size:11.5px;" onclick="cerrarEditorSesionMalla()">✖ Cerrar</button>
+          </div>
+          <input type="hidden" id="mallaEditSesionId" />
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; align-items:end;">
+            <div>
+              <label class="field-label">📚 Materia del Catálogo</label>
+              <select id="mallaEditMateriaSelect"></select>
+            </div>
+            <div>
+              <label class="field-label">👨‍🏫 Instructor Asignado</label>
+              <input type="text" id="mallaEditInstructor" placeholder="Ej: Wendy / Jeyfreer" />
+            </div>
+            <div>
+              <label class="field-label">🏫 Aula / Salón</label>
+              <input type="text" id="mallaEditAula" placeholder="Ej: Salón Teoría 1" />
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-success" style="flex:1; justify-content:center;" onclick="guardarEdicionSesionMalla()">💾 Guardar</button>
+              <button type="button" class="btn btn-danger" style="padding:8px 12px;" title="Quitar clase de esta franja" onclick="eliminarSesionMalla()">🗑️</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- PANEL DE LA CUADRÍCULA SEMANAL / 8 DÍAS -->
+        <div class="panel">
+          <div class="panel-title">
+            <div>
+              <span id="mallaGrillaTitulo">🗓️ Vista Previa Interactiva — Grilla Académica de 8 Días</span>
+              <span style="font-size:11.5px; color:#94a3b8; margin-left:8px;">(Haz clic en cualquier clase para cambiar materia, instructor o salón)</span>
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <span style="font-size:11.5px; color:#94a3b8;">Simular ruta alumno:</span>
+              <button type="button" class="btn btn-outline malla-cat-filter active" data-cat="TODAS" style="padding:4px 9px; font-size:11.5px;" onclick="filtrarVistaCategoriaMalla('TODAS', this)">👁️ Todas</button>
+              <button type="button" class="btn btn-outline malla-cat-filter" data-cat="A2" style="padding:4px 9px; font-size:11.5px;" onclick="filtrarVistaCategoriaMalla('A2', this)">🏍️ Moto A2</button>
+              <button type="button" class="btn btn-outline malla-cat-filter" data-cat="B1" style="padding:4px 9px; font-size:11.5px;" onclick="filtrarVistaCategoriaMalla('B1', this)">🚗 Particular B1</button>
+              <button type="button" class="btn btn-outline malla-cat-filter" data-cat="C1" style="padding:4px 9px; font-size:11.5px;" onclick="filtrarVistaCategoriaMalla('C1', this)">🚕 Público C1</button>
+            </div>
+          </div>
+
+          <div id="mallaGrillaVacia" style="text-align:center; padding:34px 16px; color:#94a3b8;">
+            <div style="font-size:32px; margin-bottom:8px;">🗓️</div>
+            <div style="font-size:14px; font-weight:700; color:#e2e8f0; margin-bottom:6px;">Aún no has generado una malla horaria de 8 días</div>
+            <div style="font-size:12.5px; margin-bottom:14px;">Pulsa <b>"🧠 Generar Borrador 8 Días"</b> para crear una programación optimizada sin colisiones ni duplicados, o carga primero el histórico de tu Google Calendar.</div>
+            <button type="button" class="btn btn-primary" onclick="generarBorradorMalla(false)">⚡ Generar Primera Malla Inteligente Ahora</button>
+          </div>
+
+          <div id="mallaGrillaWrap" class="malla-grid-wrap" style="display:none;"></div>
+
+          <!-- Carga de Instructores del Borrador -->
+          <div id="mallaInstructoresBar" style="display:none; margin-top:12px; padding:10px 12px; border-radius:9px; background:#09101d; border:1px solid #243554; font-size:12px;"></div>
+        </div>
+      </div>
+
+      <!-- SUB-TAB 2: CATÁLOGO DE MATERIAS (SQLITE) -->
+      <div id="mallaSubCatalogo" style="display:none;">
+        <div class="panel" style="margin-bottom:14px;">
+          <div class="panel-title">
+            <span>➕ Agregar o Editar Materia en el Plan de Estudios Teórico</span>
+            <span class="badge badge-info">Persistencia SQLite</span>
+          </div>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap:10px; align-items:end;">
+            <div>
+              <label class="field-label">Módulo Base</label>
+              <select id="matCatModulo">
+                <option value="SEÑALIZACION">SEÑALIZACION</option>
+                <option value="NORMAS">NORMAS</option>
+                <option value="MOVILIDAD">MOVILIDAD</option>
+                <option value="VEHICULO">VEHICULO</option>
+                <option value="SABERES_A2">SABERES_A2</option>
+                <option value="SABERES_B1">SABERES_B1</option>
+                <option value="SABERES_C1">SABERES_C1</option>
+                <option value="PRIMEROS_AUXILIOS">PRIMEROS_AUXILIOS</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">N° Sesión</label>
+              <input type="number" id="matCatSesion" value="1" min="1" max="10" />
+            </div>
+            <div style="grid-column: span 2;">
+              <label class="field-label">Título Oficial Google Calendar</label>
+              <input type="text" id="matCatTitulo" placeholder="Ej: VEHICULO 4---MOTO-PARTICULAR-PUBLICO" />
+            </div>
+            <div>
+              <label class="field-label">Color Google Calendar</label>
+              <select id="matCatColor">
+                <option value="4">Salmón (Señalización)</option>
+                <option value="7">Azul (Normas)</option>
+                <option value="2">Verde (Movilidad)</option>
+                <option value="6">Naranja (Vehículo)</option>
+                <option value="1">Lavanda (Saberes A2)</option>
+                <option value="9">Índigo (Saberes B1)</option>
+                <option value="11">Rojo (Saberes C1)</option>
+                <option value="5">Amarillo (Especial)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">Categorías</label>
+              <div style="display:flex; gap:8px; font-size:12px; padding:7px 0;">
+                <label style="display:flex; gap:3px; align-items:center;"><input type="checkbox" class="mat-cat-chk" value="A2" checked style="width:auto;"/> A2</label>
+                <label style="display:flex; gap:3px; align-items:center;"><input type="checkbox" class="mat-cat-chk" value="B1" checked style="width:auto;"/> B1</label>
+                <label style="display:flex; gap:3px; align-items:center;"><input type="checkbox" class="mat-cat-chk" value="C1" checked style="width:auto;"/> C1</label>
+              </div>
+            </div>
+            <div>
+              <label class="field-label">Instructor Habitual</label>
+              <input type="text" id="matCatInstructor" placeholder="Opcional" />
+            </div>
+            <div>
+              <button type="button" class="btn btn-success" style="width:100%; justify-content:center;" onclick="guardarMateriaCatalogoMalla()">💾 Guardar Materia</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>📚 Inventario Normalizado de Materias Teóricas</span>
+            <span class="badge badge-success" id="mallaCatalogoCountBadge">0 materias</span>
+          </div>
+          <div class="table-wrap" style="max-height:460px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Módulo / Sesión</th>
+                  <th>Título Oficial (Google Calendar)</th>
+                  <th>Categorías</th>
+                  <th>Obligatoria</th>
+                  <th>Frec. Hist.</th>
+                  <th>Instructor Default</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="mallaCatalogoTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-TAB 3: HISTÓRICO PARSEADO DE GOOGLE CALENDAR -->
+      <div id="mallaSubHistorico" style="display:none;">
+        <div class="kpi-grid" style="margin-bottom:14px;">
+          <div class="kpi-card"><div class="kpi-label">Eventos Analizados</div><div class="kpi-val" id="mallaHistTotal">0</div><div class="kpi-sub" id="mallaHistRango">Sin sincronizar</div></div>
+          <div class="kpi-card"><div class="kpi-label">Clases Teóricas</div><div class="kpi-val" style="color:#4ade80;" id="mallaHistTeoria">0</div><div class="kpi-sub">Normalizadas al catálogo</div></div>
+          <div class="kpi-card"><div class="kpi-label">Overlays Instructor</div><div class="kpi-val" style="color:#c084fc;" id="mallaHistInst">0</div><div class="kpi-sub">Cruzados por franja</div></div>
+          <div class="kpi-card"><div class="kpi-label">Bloqueos / Recesos</div><div class="kpi-val" style="color:#f87171;" id="mallaHistBloq">0</div><div class="kpi-sub">Respetados por el CSP</div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            <span>📜 Eventos Históricos Procesados por el Parser Académico</span>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <select id="mallaHistFiltroTipo" onchange="cargarHistorialMalla()" style="width:auto;">
+                <option value="TODOS">Todos los tipos</option>
+                <option value="CLASE_TEORICA">📘 Solo Clases Teóricas</option>
+                <option value="INSTRUCTOR_AUX">👨‍🏫 Solo Overlays Instructor</option>
+                <option value="BLOQUEO">🚫 Solo Bloqueos (AQUI NO)</option>
+                <option value="RECESO">☕ Solo Recesos</option>
+              </select>
+              <button type="button" class="btn btn-outline" style="padding:5px 10px; font-size:12px;" onclick="cargarPlantillaRealCeaMalla()">🧪 Cargar Semana 49 Real</button>
+              <button type="button" class="btn btn-primary" style="padding:5px 10px; font-size:12px;" onclick="sincronizarHistoricoMalla()">🔄 Sincronizar desde GCal</button>
+            </div>
+          </div>
+          <div class="table-wrap" style="max-height:460px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Horario</th>
+                  <th>Tipo</th>
+                  <th>Título Original (Google Calendar)</th>
+                  <th>Código Normalizado</th>
+                  <th>Categorías</th>
+                  <th>Instructor Detectado</th>
+                </tr>
+              </thead>
+              <tbody id="mallaHistoricoTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUB-TAB 4: CONEXIÓN GOOGLE CALENDAR (SERVICE ACCOUNT) Y FRANJAS -->
+      <div id="mallaSubConfig" style="display:none;">
+        <div class="grid-2" style="gap:14px; margin-bottom:14px;">
+          <div class="panel">
+            <div class="panel-title">
+              <span>🔐 Credenciales Service Account (Google Calendar API)</span>
+              <button type="button" class="btn btn-outline" style="padding:4px 10px; font-size:11.5px;" onclick="probarConexionGCalMalla()">🔍 Probar Conexión</button>
+            </div>
+            <div style="background:#09101d; border:1px solid #243554; border-radius:10px; padding:12px; margin-bottom:12px; font-size:12.5px;">
+              <div><b>Correo Service Account:</b> <code id="mallaCfgSaEmail" style="color:#38bdf8;">Cargando...</code></div>
+              <div style="margin-top:4px;"><b>Proyecto GCP:</b> <code id="mallaCfgSaProject">-</code> &nbsp;|&nbsp; <b>Origen:</b> <code id="mallaCfgSaSource">-</code></div>
+              <div style="margin-top:6px; color:#94a3b8; font-size:11.5px;">
+                Comparte tu calendario de alumnos en Google Calendar con este correo dándole permiso <b>"Hacer cambios en eventos"</b>, e ingresa el <b>Calendar ID</b> abajo (normalmente el correo Gmail propietario o el ID <code>...@group.calendar.google.com</code>).
+              </div>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:10px;">
+              <div>
+                <label class="field-label">📌 Calendar ID Principal (Lectura y Publicación)</label>
+                <input type="text" id="mallaCfgPrimaryCalId" placeholder="Ej: autorientecea@gmail.com o xxxxx@group.calendar.google.com" />
+              </div>
+              <div id="mallaDiscoveredCalsWrap" style="display:none; background:#09101d; border:1px solid #1e3a5f; border-radius:8px; padding:9px; font-size:12px;"></div>
+              <div>
+                <label class="field-label">👨‍🏫 Instructores Activos para Rotación (separados por coma)</label>
+                <input type="text" id="mallaCfgInstructores" placeholder="Wendy, Jeyfreer, Wilfer, Miguel Reyes" />
+              </div>
+              <div>
+                <label class="field-label">🏫 Salones Disponibles (separados por coma)</label>
+                <input type="text" id="mallaCfgAulas" placeholder="Salón Teoría 1" />
+              </div>
+              <div>
+                <label class="field-label">🎉 Festivos a Excluir (YYYY-MM-DD, separados por coma)</label>
+                <input type="text" id="mallaCfgFestivos" placeholder="Ej: 2026-12-08, 2026-12-25" />
+              </div>
+              <button type="button" class="btn btn-primary" style="width:100%; justify-content:center;" onclick="guardarConfigCalendarioMalla()">
+                💾 Guardar Configuración y Verificar Calendario
+              </button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-title">
+              <span>🕒 Franjas Horarias Operativas (Lunes–Viernes y Sábado)</span>
+              <span class="badge badge-info">Bloques de 90 min</span>
+            </div>
+            <div style="font-size:12px; color:#94a3b8; margin-bottom:10px;">
+              Basadas en la operación real de CEA Auto Oriente (incluye <b>RECESO-12 a 2PM</b> y ajuste de tarde los sábados 1:00–2:30 PM y 3:00–4:30 PM).
+            </div>
+            <div class="table-wrap" style="max-height:360px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tipo Día</th>
+                    <th>Horario</th>
+                    <th>Jornada</th>
+                    <th>Etiqueta</th>
+                  </tr>
+                </thead>
+                <tbody id="mallaFranjasTbody"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
@@ -6338,6 +6753,8 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
         cargarEmpleadosWeb();
       } else if (modId === 'mod_evaluacion') {
         cargarEvaluacionPedagogica(false);
+      } else if (modId === 'mod_malla_teorica') {
+        cargarMallaAcademica(false);
       } else if (modId === 'mod_agenda') {
         cargarAgendaWeb();
       } else if (modId === 'mod_whatsapp') {
@@ -9987,7 +10404,8 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
       mod_agenda: '📅 7. Agenda + Baúl',
       mod_whatsapp: '💬 8. WhatsApp IA',
       mod_empleados: '👥 9. Empleados',
-      mod_evaluacion: '⭐ 10. Evaluación y Progreso'
+      mod_evaluacion: '⭐ 10. Evaluación y Progreso',
+      mod_malla_teorica: '🗓️ 11. Malla Teórica 8 Días'
     };
 
     async function cargarSesionUsuario() {
@@ -10047,15 +10465,15 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
 
     function aplicarPlantillaRolEmpleado(rol) {
       if (rol === 'RECEPCIONISTA') {
-        marcarModulosEmpleado(['mod_clases','mod_nomina','mod_inasistencias','mod_pesv','mod_evaluacion']);
+        marcarModulosEmpleado(['mod_clases','mod_nomina','mod_inasistencias','mod_pesv','mod_evaluacion','mod_malla_teorica']);
       } else if (rol === 'COORDINACION') {
-        marcarModulosEmpleado(['mod_clases','mod_nomina','mod_inasistencias','mod_evaluacion']);
+        marcarModulosEmpleado(['mod_clases','mod_nomina','mod_inasistencias','mod_evaluacion','mod_malla_teorica']);
       } else if (rol === 'PESV') {
         marcarModulosEmpleado(['mod_pesv']);
       } else if (rol === 'SOLO_CLASES') {
-        marcarModulosEmpleado(['mod_clases','mod_nomina','mod_evaluacion']);
+        marcarModulosEmpleado(['mod_clases','mod_nomina','mod_evaluacion','mod_malla_teorica']);
       } else if (rol === 'ADMIN_TOTAL') {
-        marcarModulosEmpleado(['mod_cartera','mod_clases','mod_nomina','mod_inasistencias','mod_pesv','mod_robot','mod_agenda','mod_whatsapp','mod_empleados','mod_evaluacion']);
+        marcarModulosEmpleado(['mod_cartera','mod_clases','mod_nomina','mod_inasistencias','mod_pesv','mod_robot','mod_agenda','mod_whatsapp','mod_empleados','mod_evaluacion','mod_malla_teorica']);
       }
     }
 
@@ -11156,6 +11574,817 @@ HTML_DASHBOARD = r"""<!DOCTYPE html>
         });
       }, delayMs);
     });
+    // =========================================================================
+    // MÓDULO 11: MALLA TEÓRICA INTELIGENTE (8 DÍAS + CSP + GOOGLE CALENDAR)
+    // =========================================================================
+    let MALLA_DATA = null;
+    let MALLA_FILTRO_CAT = 'TODAS';
+    const MALLA_DIAS_ES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+    const MALLA_COLORS_HEX = {
+      '1': '#5c6bc0',
+      '2': '#16a34a',
+      '3': '#7e22ce',
+      '4': '#d96b64',
+      '5': '#ca8a04',
+      '6': '#ea580c',
+      '7': '#0284c7',
+      '8': '#475569',
+      '9': '#3730a3',
+      '10': '#15803d',
+      '11': '#dc2626'
+    };
+
+    function escHtml(s) {
+      return String(s == null ? '' : s)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
+
+    function _mallaToast(msg, isErr) {
+      const el = document.getElementById('mallaGlobalToast');
+      if (!el) return;
+      el.className = isErr ? 'status-toast err' : 'status-toast ok';
+      el.textContent = msg;
+    }
+
+    function _mallaMostrarAlertaApi(errInfo) {
+      const box = document.getElementById('mallaApiAlertBox');
+      if (!box) return;
+      if (!errInfo || !errInfo.mensaje) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+      }
+      let html = '<b>⚠️ Diagnóstico Google Calendar API:</b> ' + escHtml(errInfo.mensaje);
+      if (errInfo.enable_url) {
+        html += ' <a href="' + escHtml(errInfo.enable_url) + '" target="_blank" rel="noopener" class="btn btn-primary" style="padding:4px 10px; font-size:11.5px; margin-left:8px; text-decoration:none;">⚡ Activar Google Calendar API aquí</a>';
+      }
+      box.innerHTML = html;
+      box.style.display = 'block';
+    }
+
+    function cambiarSubTabMalla(tabName, btnEl) {
+      ['grilla', 'catalogo', 'historico', 'config'].forEach(t => {
+        const div = document.getElementById('mallaSub' + t.charAt(0).toUpperCase() + t.slice(1));
+        if (div) div.style.display = (t === tabName) ? 'block' : 'none';
+      });
+      ['btnMallaTabGrilla', 'btnMallaTabCatalogo', 'btnMallaTabHistorico', 'btnMallaTabConfig'].forEach(id => {
+        const b = document.getElementById(id);
+        if (b) b.classList.remove('active');
+      });
+      if (btnEl) btnEl.classList.add('active');
+      if (tabName === 'historico') cargarHistorialMalla();
+    }
+
+    async function cargarMallaAcademica(checkGcal) {
+      try {
+        const url = '/api/malla/panorama' + (checkGcal ? '?check_gcal=1' : '');
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!data.ok) {
+          _mallaToast('❌ ' + (data.error || data.message || 'Error cargando Malla Teórica.'), true);
+          return;
+        }
+        MALLA_DATA = data;
+        renderizarPanoramaMalla();
+      } catch (err) {
+        _mallaToast('❌ Error de red cargando Malla Teórica: ' + err, true);
+      }
+    }
+
+    function renderizarPanoramaMalla() {
+      if (!MALLA_DATA) return;
+      const sa = MALLA_DATA.service_account || {};
+      const cfg = MALLA_DATA.config || {};
+      const gcal = MALLA_DATA.gcal_status || {};
+
+      // Badges de Service Account y estado
+      const saBadge = document.getElementById('mallaSaStatusBadge');
+      if (saBadge) {
+        if (gcal.checked && gcal.connected) {
+          saBadge.className = 'badge badge-success';
+          saBadge.textContent = '🟢 Google Calendar Conectado (' + (gcal.calendars || []).length + ' cal)';
+        } else if (gcal.checked && !gcal.connected) {
+          saBadge.className = 'badge badge-warning';
+          saBadge.textContent = '🟠 SA Lista • Revisar API GCal';
+        } else if (sa.configured) {
+          saBadge.className = 'badge badge-info';
+          saBadge.textContent = '🔐 SA: ' + (sa.client_email || 'Configurada').split('@')[0];
+        } else {
+          saBadge.className = 'badge badge-danger';
+          saBadge.textContent = '🔴 Sin credentials.json';
+        }
+      }
+      if (gcal.checked && gcal.error_info) {
+        _mallaMostrarAlertaApi(gcal.error_info);
+      } else if (gcal.checked && gcal.connected) {
+        _mallaMostrarAlertaApi(null);
+      }
+
+      // Config tab fields
+      const elSaEmail = document.getElementById('mallaCfgSaEmail');
+      if (elSaEmail) elSaEmail.textContent = sa.client_email || 'No detectada';
+      const elSaProj = document.getElementById('mallaCfgSaProject');
+      if (elSaProj) elSaProj.textContent = sa.project_id || '-';
+      const elSaSrc = document.getElementById('mallaCfgSaSource');
+      if (elSaSrc) elSaSrc.textContent = sa.source || '-';
+
+      const elCalId = document.getElementById('mallaCfgPrimaryCalId');
+      if (elCalId && !elCalId.value) elCalId.value = cfg.primary_calendar_id || '';
+      const elInst = document.getElementById('mallaCfgInstructores');
+      if (elInst) elInst.value = (cfg.instructores || []).join(', ');
+      const elAulas = document.getElementById('mallaCfgAulas');
+      if (elAulas) elAulas.value = (cfg.aulas || ['Salón Teoría 1']).join(', ');
+      const elFest = document.getElementById('mallaCfgFestivos');
+      if (elFest) elFest.value = (cfg.festivos || []).join(', ');
+
+      const elFechaIni = document.getElementById('mallaFechaInicio');
+      if (elFechaIni && !elFechaIni.value) elFechaIni.value = MALLA_DATA.proximo_lunes || '';
+
+      // Selector de borradores guardados
+      const selBorr = document.getElementById('mallaSelectBorrador');
+      const borrList = MALLA_DATA.borradores || [];
+      const bAct = MALLA_DATA.borrador_activo;
+      if (selBorr) {
+        if (!borrList.length) {
+          selBorr.innerHTML = '<option value="">-- Sin borradores aún --</option>';
+        } else {
+          selBorr.innerHTML = borrList.map(b => {
+            const ic = b.semaforo === 'VERDE' ? '🟢' : (b.semaforo === 'AMARILLO' ? '🟡' : '🔴');
+            const sel = (bAct && String(bAct.id) === String(b.id)) ? 'selected' : '';
+            return '<option value="' + b.id + '" ' + sel + '>' + ic + ' #' + b.id + ' ' + escHtml(b.nombre) + ' (' + b.estado + ')</option>';
+          }).join('');
+        }
+      }
+
+      // Badge en barra superior de módulos
+      const navBadge = document.getElementById('nav_badge_malla');
+      if (navBadge && bAct) {
+        navBadge.style.display = 'inline-block';
+        navBadge.textContent = (bAct.semaforo === 'VERDE' ? '🟢 ' : (bAct.semaforo === 'AMARILLO' ? '🟡 ' : '🔴 ')) + (bAct.dias_habiles || 8) + 'd';
+      }
+
+      renderizarCatalogoMalla();
+      renderizarFranjasMalla();
+      renderizarBorradorActivoMalla();
+    }
+
+    function renderizarCatalogoMalla() {
+      const mats = (MALLA_DATA && MALLA_DATA.materias) ? MALLA_DATA.materias : [];
+      const badge = document.getElementById('mallaCatalogoCountBadge');
+      if (badge) badge.textContent = mats.length + ' materias';
+
+      const selEdit = document.getElementById('mallaEditMateriaSelect');
+      if (selEdit) {
+        selEdit.innerHTML = mats.map(m => '<option value="' + escHtml(m.codigo) + '">' + escHtml(m.codigo) + ' — ' + escHtml(m.titulo_canonico) + '</option>').join('');
+      }
+
+      const tbody = document.getElementById('mallaCatalogoTbody');
+      if (!tbody) return;
+      tbody.innerHTML = mats.map(m => {
+        const hex = MALLA_COLORS_HEX[String(m.color_id || '7')] || '#0284c7';
+        const cats = (m.categorias || []).map(c => '<span class="badge badge-info" style="margin-right:3px;">' + escHtml(c) + '</span>').join('');
+        const oblBtn = m.obligatoria
+          ? '<span class="badge badge-success">✅ Obligatoria</span>'
+          : '<span class="badge badge-warning">Opcional</span>';
+        return '<tr>'
+          + '<td><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:' + hex + ';margin-right:6px;"></span><code>' + escHtml(m.codigo) + '</code></td>'
+          + '<td><b>' + escHtml(m.modulo_base) + '</b> #' + (m.sesion_num || 1) + '</td>'
+          + '<td style="font-size:12px;">' + escHtml(m.titulo_canonico) + '</td>'
+          + '<td>' + cats + '</td>'
+          + '<td>' + oblBtn + '</td>'
+          + '<td style="text-align:center;"><b>' + (m.frecuencia_historica || 0) + '</b></td>'
+          + '<td>' + escHtml(m.instructor_default || 'Rotativo') + '</td>'
+          + '<td style="white-space:nowrap;">'
+          + `<button type="button" class="btn btn-outline" style="padding:3px 7px; font-size:11px; margin-right:4px;" onclick="toggleObligatoriaMateriaMalla('${escHtml(m.codigo)}')">${m.obligatoria ? 'Pausar' : 'Activar'}</button>`
+          + `<button type="button" class="btn btn-danger" style="padding:3px 7px; font-size:11px;" onclick="eliminarMateriaCatalogoMalla('${escHtml(m.codigo)}')">🗑️</button>`
+          + '</td>'
+          + '</tr>';
+      }).join('');
+    }
+
+    function renderizarFranjasMalla() {
+      const frs = (MALLA_DATA && MALLA_DATA.franjas) ? MALLA_DATA.franjas : [];
+      const tbody = document.getElementById('mallaFranjasTbody');
+      if (!tbody) return;
+      tbody.innerHTML = frs.map(f => {
+        const badge = f.es_receso
+          ? '<span class="badge badge-warning">☕ RECESO</span>'
+          : (f.jornada === 'MAÑANA' ? '<span class="badge badge-info">🌅 MAÑANA</span>' : '<span class="badge badge-purple">🌇 TARDE</span>');
+        return '<tr>'
+          + '<td><b>' + (f.tipo_dia === 'SABADO' ? 'Sábado' : 'Lunes a Viernes') + '</b></td>'
+          + '<td><code>' + escHtml(f.hora_inicio) + ' – ' + escHtml(f.hora_fin) + '</code></td>'
+          + '<td>' + badge + '</td>'
+          + '<td>' + escHtml(f.etiqueta || '') + '</td>'
+          + '</tr>';
+      }).join('');
+    }
+
+    function filtrarVistaCategoriaMalla(cat, btnEl) {
+      MALLA_FILTRO_CAT = cat;
+      document.querySelectorAll('.malla-cat-filter').forEach(b => b.classList.remove('active'));
+      if (btnEl) btnEl.classList.add('active');
+      renderizarBorradorActivoMalla();
+    }
+
+    function renderizarBorradorActivoMalla() {
+      const borrador = MALLA_DATA ? MALLA_DATA.borrador_activo : null;
+      const semCont = document.getElementById('mallaSemaforoContainer');
+      const grillaVacia = document.getElementById('mallaGrillaVacia');
+      const grillaWrap = document.getElementById('mallaGrillaWrap');
+      const instBar = document.getElementById('mallaInstructoresBar');
+
+      if (!borrador || !borrador.sesiones || !borrador.sesiones.length) {
+        if (semCont) semCont.style.display = 'none';
+        if (grillaVacia) grillaVacia.style.display = 'block';
+        if (grillaWrap) grillaWrap.style.display = 'none';
+        if (instBar) instBar.style.display = 'none';
+        return;
+      }
+
+      if (semCont) semCont.style.display = 'block';
+      if (grillaVacia) grillaVacia.style.display = 'none';
+      if (grillaWrap) grillaWrap.style.display = 'block';
+
+      const val = borrador.validacion || {};
+      const sem = val.semaforo || borrador.semaforo || 'AMARILLO';
+      const banner = document.getElementById('mallaSemaforoBanner');
+      if (banner) banner.className = 'malla-semaforo-banner malla-sem-' + sem;
+
+      const pill = document.getElementById('mallaSemaforoPill');
+      if (pill) {
+        if (sem === 'VERDE') pill.textContent = '🟢 SEMÁFORO VERDE — APTO PARA PUBLICAR';
+        else if (sem === 'AMARILLO') pill.textContent = '🟡 SEMÁFORO AMARILLO — REVISAR ADVERTENCIAS';
+        else pill.textContent = '🔴 SEMÁFORO ROJO — CONFLICTOS BLOQUEANTES';
+      }
+
+      const scBadge = document.getElementById('mallaScoreBadge');
+      if (scBadge) scBadge.textContent = 'Score CSP: ' + (val.score_optimizacion || 0) + '/100';
+      const djBadge = document.getElementById('mallaDobleJornadaBadge');
+      if (djBadge) djBadge.textContent = 'Doble Jornada (AM+PM): ' + (val.pct_doble_jornada || 0) + '%';
+      const estBadge = document.getElementById('mallaEstadoBorradorBadge');
+      if (estBadge) {
+        estBadge.textContent = borrador.estado === 'PUBLICADO' ? '✅ PUBLICADO EN GCAL' : '📝 BORRADOR #' + borrador.id;
+        estBadge.className = borrador.estado === 'PUBLICADO' ? 'badge badge-success' : 'badge badge-warning';
+      }
+
+      const subEl = document.getElementById('mallaSemaforoSub');
+      if (subEl) {
+        subEl.textContent = borrador.nombre + ' • ' + (val.total_clases_programadas || 0) + ' clases teóricas • '
+          + (val.colisiones_paralelo || 0) + ' colisiones paralelo • '
+          + (val.colisiones_instructor || 0) + ' choques instructor.';
+      }
+
+      // Tarjetas de cobertura por categoría
+      const covRow = document.getElementById('mallaCoberturaCategoriasRow');
+      const cob = val.cobertura_categorias || {};
+      const catMeta = {
+        A2: { label: '🏍️ Moto A2', color: '#a78bfa' },
+        B1: { label: '🚗 Particular B1', color: '#38bdf8' },
+        C1: { label: '🚕 Público C1', color: '#f87171' }
+      };
+      if (covRow) {
+        covRow.innerHTML = Object.keys(cob).map(cat => {
+          const c = cob[cat];
+          const cm = catMeta[cat] || { label: cat, color: '#60a5fa' };
+          const barColor = c.cumple_max_dias ? '#22c55e' : (c.porcentaje >= 80 ? '#eab308' : '#ef4444');
+          const diasTxt = c.dias_para_completar != null
+            ? 'Ciclo completo en <b>' + c.dias_para_completar + ' / ' + (val.dias_habiles_max || 8) + ' días hábiles</b>'
+            : '<span style="color:#fca5a5;">Faltan ' + (c.faltantes || []).length + ' materias</span>';
+          return '<div class="malla-cat-pill">'
+            + '<div style="display:flex; justify-content:space-between; align-items:center;">'
+            + '<b style="color:' + cm.color + ';">' + cm.label + '</b>'
+            + '<span class="badge ' + (c.cumple_max_dias ? 'badge-success' : 'badge-danger') + '">' + c.cubiertas + '/' + c.total_requeridas + ' (' + c.porcentaje + '%)</span>'
+            + '</div>'
+            + '<div class="malla-progress-bar"><div class="malla-progress-fill" style="width:' + c.porcentaje + '%; background:' + barColor + ';"></div></div>'
+            + '<div style="font-size:11.5px; color:#cbd5e1; display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap;">'
+            + '<span>' + diasTxt + '</span>'
+            + '<span style="color:#94a3b8;">🌅 ' + (c.cobertura_manana || 0) + ' • 🌇 ' + (c.cobertura_tarde || 0) + '</span>'
+            + '</div>'
+            + '</div>';
+        }).join('');
+      }
+
+      // Alertas y advertencias del Constraint Validator
+      const alertBox = document.getElementById('mallaAlertasValidatorBox');
+      const crit = val.alertas_criticas || [];
+      const adv = val.advertencias || [];
+      if (alertBox) {
+        if (!crit.length && !adv.length) {
+          alertBox.style.display = 'none';
+          alertBox.innerHTML = '';
+        } else {
+          let aHtml = '<div style="background:#09101d; border:1px solid ' + (crit.length ? '#ef4444' : '#eab308') + '; border-radius:10px; padding:10px 12px; font-size:12px;">';
+          crit.forEach(x => {
+            aHtml += '<div style="color:#fca5a5; margin-bottom:4px;">🔴 <b>[' + escHtml(x.regla) + ']</b> ' + escHtml(x.mensaje) + '</div>';
+          });
+          adv.forEach(x => {
+            aHtml += '<div style="color:#fde047; margin-bottom:4px;">🟡 <b>[' + escHtml(x.regla) + ']</b> ' + escHtml(x.mensaje) + '</div>';
+          });
+          aHtml += '</div>';
+          alertBox.innerHTML = aHtml;
+          alertBox.style.display = 'block';
+        }
+      }
+
+      // Construir cuadrícula visual: Columnas = fechas únicas, Filas = franjas lógicas (6 bloques por día)
+      const sesiones = borrador.sesiones || [];
+      const fechasMap = {};
+      sesiones.forEach(s => {
+        if (!fechasMap[s.fecha]) {
+          fechasMap[s.fecha] = { fecha: s.fecha, dia_indice: s.dia_indice, dia_semana: s.dia_semana };
+        }
+      });
+      const diasCols = Object.values(fechasMap).sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+      // Filas estandarizadas matching Google Calendar (alineando Sáb 13:00/15:00 con bloques Tarde 1/2)
+      const filasDef = [
+        { key: 'B1', label: '6:00 – 7:30 AM', match: h => h < '07:45' },
+        { key: 'B2', label: '8:00 – 9:30 AM', match: h => h >= '07:45' && h < '09:45' },
+        { key: 'B3', label: '10:00 – 11:30 AM', match: h => h >= '09:45' && h < '11:55' },
+        { key: 'REC', label: '12:00 – 1:30 PM (Receso)', match: h => h >= '11:55' && h < '12:55' },
+        { key: 'B4', label: '2:00 – 3:30 PM (Sáb 1:00)', match: h => h >= '12:55' && h < '14:55' },
+        { key: 'B5', label: '4:00 – 5:30 PM (Sáb 3:00)', match: h => h >= '14:55' }
+      ];
+
+      let html = '<table class="malla-grid-table"><thead><tr><th class="malla-hora-col">Franja</th>';
+      diasCols.forEach(d => {
+        const nomDia = MALLA_DIAS_ES[d.dia_semana] || '';
+        const esSab = d.dia_semana === 5;
+        html += '<th style="' + (esSab ? 'border-color:#38bdf8;' : '') + '">'
+          + '<div style="font-size:10.5px; color:#38bdf8; text-transform:uppercase;">Día ' + d.dia_indice + ' • ' + nomDia + '</div>'
+          + '<div style="font-size:13px; font-weight:800;">' + escHtml(d.fecha) + '</div>'
+          + '</th>';
+      });
+      html += '</tr></thead><tbody>';
+
+      filasDef.forEach(fila => {
+        html += '<tr><td class="malla-hora-cell">' + escHtml(fila.label) + '</td>';
+        diasCols.forEach(d => {
+          const items = sesiones.filter(s => s.fecha === d.fecha && fila.match(s.hora_inicio));
+          html += '<td>';
+          if (!items.length) {
+            html += '<div style="font-size:10.5px; color:#334155; text-align:center; padding:14px 4px;">—</div>';
+          } else {
+            items.forEach(s => {
+              if (s.tipo_evento === 'RECESO') {
+                html += '<div class="malla-card receso-card"><div class="malla-card-title">☕ ' + escHtml(s.titulo_evento) + '</div><div style="font-size:10px;opacity:.85;">' + escHtml(s.hora_inicio) + '–' + escHtml(s.hora_fin) + '</div></div>';
+              } else {
+                const bg = MALLA_COLORS_HEX[String(s.color_id || '7')] || '#0284c7';
+                const cats = s.categorias || [];
+                const dimmed = (MALLA_FILTRO_CAT !== 'TODAS' && !cats.includes(MALLA_FILTRO_CAT)) ? ' dimmed' : '';
+                const syncIc = s.gcal_event_id ? '✅ ' : '';
+                html += '<div class="malla-card' + dimmed + '" style="background:' + bg + ';" onclick="abrirEditorSesionMalla(' + s.id + ')" title="Clic para editar esta sesión">'
+                  + '<div class="malla-card-title">' + syncIc + escHtml(s.titulo_evento) + '</div>'
+                  + '<div class="malla-card-meta">'
+                  + '<span>🕒 ' + escHtml(s.hora_inicio) + '–' + escHtml(s.hora_fin) + '</span>'
+                  + '<span>👨‍🏫 ' + escHtml(s.instructor || 'Sin asignar') + '</span>'
+                  + '</div>'
+                  + '<div class="malla-card-meta" style="margin-top:2px; opacity:.85;">'
+                  + '<span>🏫 ' + escHtml(s.aula || 'Salón 1') + '</span>'
+                  + '<span>' + escHtml(cats.join('·')) + '</span>'
+                  + '</div>'
+                  + '</div>';
+              }
+            });
+          }
+          html += '</td>';
+        });
+        html += '</tr>';
+      });
+      html += '</tbody></table>';
+      grillaWrap.innerHTML = html;
+
+      // Barra de carga por instructor
+      const carga = val.carga_instructores || {};
+      const instKeys = Object.keys(carga);
+      if (instBar && instKeys.length) {
+        instBar.style.display = 'block';
+        instBar.innerHTML = '<b style="color:#93c5fd; margin-right:8px;">👨‍🏫 Rotación y Carga Docente del Ciclo:</b> '
+          + instKeys.map(k => '<span class="badge badge-purple" style="margin-right:6px;">' + escHtml(k) + ': ' + carga[k] + ' clases</span>').join('');
+      }
+    }
+
+    function abrirEditorSesionMalla(sesionId) {
+      if (!MALLA_DATA || !MALLA_DATA.borrador_activo) return;
+      const ses = (MALLA_DATA.borrador_activo.sesiones || []).find(x => String(x.id) === String(sesionId));
+      if (!ses) return;
+      document.getElementById('mallaEditSesionId').value = ses.id;
+      document.getElementById('mallaEditTituloHeader').textContent = '✏️ Editar Sesión: ' + ses.fecha + ' (' + ses.hora_inicio + '–' + ses.hora_fin + ')';
+      document.getElementById('mallaEditMateriaSelect').value = ses.materia_codigo || '';
+      document.getElementById('mallaEditInstructor').value = ses.instructor || '';
+      document.getElementById('mallaEditAula').value = ses.aula || 'Salón Teoría 1';
+      const panel = document.getElementById('mallaEditorSesionPanel');
+      if (panel) {
+        panel.style.display = 'block';
+        panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+
+    function cerrarEditorSesionMalla() {
+      const panel = document.getElementById('mallaEditorSesionPanel');
+      if (panel) panel.style.display = 'none';
+    }
+
+    async function guardarEdicionSesionMalla() {
+      const sesId = Number(document.getElementById('mallaEditSesionId').value || 0);
+      if (!sesId) return;
+      _mallaToast('⏳ Actualizando sesión y revalidando restricciones CSP...', false);
+      try {
+        const res = await fetch('/api/malla/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'actualizar_sesion_borrador',
+            sesion_id: sesId,
+            materia_codigo: document.getElementById('mallaEditMateriaSelect').value,
+            instructor: document.getElementById('mallaEditInstructor').value.trim(),
+            aula: document.getElementById('mallaEditAula').value.trim()
+          })
+        });
+        const data = await res.json();
+        if (data.ok && data.borrador) {
+          MALLA_DATA.borrador_activo = data.borrador;
+          cerrarEditorSesionMalla();
+          renderizarBorradorActivoMalla();
+          _mallaToast('✅ ' + (data.message || 'Sesión actualizada.'), false);
+        } else {
+          _mallaToast('⚠️ ' + (data.message || 'No se pudo actualizar.'), true);
+        }
+      } catch (err) {
+        _mallaToast('❌ Error: ' + err, true);
+      }
+    }
+
+    async function eliminarSesionMalla() {
+      const sesId = Number(document.getElementById('mallaEditSesionId').value || 0);
+      if (!sesId) return;
+      if (!confirm('¿Quitar esta clase de la franja? El Constraint Validator verificará si alguna materia queda huérfana.')) return;
+      try {
+        const res = await fetch('/api/malla/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'actualizar_sesion_borrador', sesion_id: sesId, eliminar: true })
+        });
+        const data = await res.json();
+        if (data.ok && data.borrador) {
+          MALLA_DATA.borrador_activo = data.borrador;
+          cerrarEditorSesionMalla();
+          renderizarBorradorActivoMalla();
+          _mallaToast('✅ Clase retirada y restricciones revalidadas.', false);
+        }
+      } catch (err) {
+        _mallaToast('❌ Error: ' + err, true);
+      }
+    }
+
+    async function generarBorradorMalla(aleatorio) {
+      const fechaIni = document.getElementById('mallaFechaInicio').value || (MALLA_DATA && MALLA_DATA.proximo_lunes) || '';
+      const diasHab = Number(document.getElementById('mallaDiasHabiles').value || 8);
+      const numAulas = Number(document.getElementById('mallaNumAulas').value || 1);
+      const incSab = document.getElementById('mallaIncluirSabado').checked;
+      const incRec = document.getElementById('mallaIncluirReceso').checked;
+      const cfg = (MALLA_DATA && MALLA_DATA.config) ? MALLA_DATA.config : {};
+      const aulasBase = (cfg.aulas && cfg.aulas.length) ? cfg.aulas.slice() : ['Salón Teoría 1'];
+      while (aulasBase.length < numAulas) aulasBase.push('Salón Teoría ' + (aulasBase.length + 1));
+
+      _mallaToast('🧠 Ejecutando motor CSP de 8 días hábiles...', false);
+      try {
+        const res = await fetch('/api/malla/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'generar_borrador',
+            fecha_inicio: fechaIni,
+            dias_habiles: diasHab,
+            incluir_sabado: incSab,
+            incluir_receso: incRec,
+            aulas: aulasBase.slice(0, numAulas),
+            instructores: cfg.instructores || null,
+            festivos: cfg.festivos || [],
+            semilla: aleatorio ? Math.floor(Math.random() * 999999) : null
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          await cargarMallaAcademica(false);
+          _mallaToast('✅ ' + (data.message || 'Malla generada correctamente.'), false);
+        } else {
+          _mallaToast('⚠️ ' + (data.message || 'No se pudo generar la malla.'), true);
+        }
+      } catch (err) {
+        _mallaToast('❌ Error generando malla: ' + err, true);
+      }
+    }
+
+    async function seleccionarBorradorMalla(bid) {
+      if (!bid) return;
+      try {
+        const res = await fetch('/api/malla/borrador?id=' + encodeURIComponent(bid));
+        const data = await res.json();
+        if (data.ok && data.borrador && MALLA_DATA) {
+          MALLA_DATA.borrador_activo = data.borrador;
+          renderizarBorradorActivoMalla();
+        }
+      } catch (err) {
+        _mallaToast('❌ Error cargando borrador: ' + err, true);
+      }
+    }
+
+    async function revalidarBorradorActual() {
+      if (!MALLA_DATA || !MALLA_DATA.borrador_activo) return;
+      const res = await fetch('/api/malla/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'validar_borrador', borrador_id: MALLA_DATA.borrador_activo.id })
+      });
+      const data = await res.json();
+      if (data.ok && data.borrador) {
+        MALLA_DATA.borrador_activo = data.borrador;
+        renderizarBorradorActivoMalla();
+        _mallaToast('✅ ' + data.message, false);
+      }
+    }
+
+    async function publicarBorradorMallaGCal(forzar) {
+      if (!MALLA_DATA || !MALLA_DATA.borrador_activo) {
+        _mallaToast('⚠️ Primero genera un borrador de malla de 8 días.', true);
+        return;
+      }
+      const b = MALLA_DATA.borrador_activo;
+      const limpiar = document.getElementById('mallaLimpiarPrevios') ? document.getElementById('mallaLimpiarPrevios').checked : true;
+      const calId = (document.getElementById('mallaCfgPrimaryCalId') ? document.getElementById('mallaCfgPrimaryCalId').value.trim() : '') || (MALLA_DATA.config && MALLA_DATA.config.primary_calendar_id) || '';
+      if (!calId) {
+        _mallaToast('⚠️ Primero configura tu Calendar ID destino en la sub-pestaña "⚙️ Conexión Google Calendar".', true);
+        cambiarSubTabMalla('config', document.getElementById('btnMallaTabConfig'));
+        return;
+      }
+      if (!forzar && !confirm('¿Publicar el borrador "' + b.nombre + '" (' + (b.sesiones || []).length + ' eventos) en el Google Calendar "' + calId + '"?')) return;
+
+      _mallaToast('🚀 Publicando eventos en Google Calendar...', false);
+      try {
+        const res = await fetch('/api/malla/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'publicar_google_calendar',
+            borrador_id: b.id,
+            calendar_id: calId,
+            limpiar_previos_malla: limpiar,
+            forzar_con_alertas: Boolean(forzar)
+          })
+        });
+        const data = await res.json();
+        if (data.error_info) _mallaMostrarAlertaApi(data.error_info);
+        if (data.ok) {
+          if (data.borrador) MALLA_DATA.borrador_activo = data.borrador;
+          renderizarBorradorActivoMalla();
+          _mallaToast('✅ ' + data.message, false);
+        } else {
+          _mallaToast('⚠️ ' + (data.message || 'Error publicando en Google Calendar.'), true);
+        }
+      } catch (err) {
+        _mallaToast('❌ Error de red publicando: ' + err, true);
+      }
+    }
+
+    async function sincronizarHistoricoMalla() {
+      _mallaToast('📥 Conectando con Google Calendar API y parseando histórico...', false);
+      try {
+        const res = await fetch('/api/malla/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'sincronizar_historico', dias_atras: 90, dias_adelante: 21 })
+        });
+        const data = await res.json();
+        if (data.error_info) _mallaMostrarAlertaApi(data.error_info);
+        if (data.ok) {
+          _mallaMostrarAlertaApi(null);
+          await cargarMallaAcademica(false);
+          await cargarHistorialMalla();
+          _mallaToast('✅ ' + data.message, false);
+        } else {
+          _mallaToast('⚠️ ' + (data.message || 'No se pudo sincronizar.'), true);
+        }
+      } catch (err) {
+        _mallaToast('❌ Error sincronizando: ' + err, true);
+      }
+    }
+
+    async function cargarPlantillaRealCeaMalla() {
+      _mallaToast('🧪 Cargando y parseando Semana 49 real CEA Auto Oriente en SQLite...', false);
+      try {
+        const res = await fetch('/api/malla/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'cargar_plantilla_real' })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          await cargarMallaAcademica(false);
+          await cargarHistorialMalla();
+          _mallaToast('✅ ' + data.message, false);
+        } else {
+          _mallaToast('⚠️ ' + (data.message || 'Error cargando plantilla.'), true);
+        }
+      } catch (err) {
+        _mallaToast('❌ Error: ' + err, true);
+      }
+    }
+
+    async function cargarHistorialMalla() {
+      const tipo = document.getElementById('mallaHistFiltroTipo') ? document.getElementById('mallaHistFiltroTipo').value : 'TODOS';
+      try {
+        const res = await fetch('/api/malla/historial?tipo=' + encodeURIComponent(tipo) + '&limit=300');
+        const data = await res.json();
+        if (!data.ok) return;
+        const st = data.estadisticas || {};
+        const pt = st.por_tipo || {};
+        const elTot = document.getElementById('mallaHistTotal');
+        if (elTot) elTot.textContent = st.total_eventos || 0;
+        const elRng = document.getElementById('mallaHistRango');
+        if (elRng) elRng.textContent = st.fecha_min ? (st.fecha_min + ' al ' + st.fecha_max + (st.solo_demo ? ' (Plantilla CEA)' : ' (Google Calendar)')) : 'Sin eventos aún';
+        const elTeo = document.getElementById('mallaHistTeoria');
+        if (elTeo) elTeo.textContent = pt.CLASE_TEORICA || 0;
+        const elIns = document.getElementById('mallaHistInst');
+        if (elIns) elIns.textContent = pt.INSTRUCTOR_AUX || 0;
+        const elBlq = document.getElementById('mallaHistBloq');
+        if (elBlq) elBlq.textContent = (pt.BLOQUEO || 0) + (pt.RECESO || 0);
+
+        const tbody = document.getElementById('mallaHistoricoTbody');
+        if (!tbody) return;
+        const evs = data.eventos || [];
+        if (!evs.length) {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:20px; color:#94a3b8;">No hay eventos históricos aún. Pulsa "🔄 Sincronizar desde GCal" o "🧪 Cargar Semana 49 Real".</td></tr>';
+          return;
+        }
+        tbody.innerHTML = evs.map(e => {
+          const badgeMap = {
+            CLASE_TEORICA: '<span class="badge badge-success">📘 Teoría</span>',
+            INSTRUCTOR_AUX: '<span class="badge badge-purple">👨‍🏫 Instructor</span>',
+            BLOQUEO: '<span class="badge badge-danger">🚫 Bloqueo</span>',
+            RECESO: '<span class="badge badge-warning">☕ Receso</span>',
+            OTRO: '<span class="badge badge-info">Otro</span>'
+          };
+          return '<tr>'
+            + '<td><b>' + escHtml(e.fecha) + '</b></td>'
+            + '<td><code>' + escHtml(e.hora_inicio) + '–' + escHtml(e.hora_fin) + '</code></td>'
+            + '<td>' + (badgeMap[e.tipo_evento] || escHtml(e.tipo_evento)) + '</td>'
+            + '<td style="font-size:12px;">' + escHtml(e.summary_raw) + '</td>'
+            + '<td><code>' + escHtml(e.materia_codigo || '-') + '</code></td>'
+            + '<td>' + escHtml((e.categorias || []).join(', ') || '-') + '</td>'
+            + '<td>' + escHtml(e.instructor || '-') + '</td>'
+            + '</tr>';
+        }).join('');
+      } catch (err) {
+        console.error('Error cargando historial malla:', err);
+      }
+    }
+
+    async function guardarMateriaCatalogoMalla() {
+      const mod = document.getElementById('matCatModulo').value;
+      const ses = Number(document.getElementById('matCatSesion').value || 1);
+      const tit = document.getElementById('matCatTitulo').value.trim();
+      const col = document.getElementById('matCatColor').value;
+      const inst = document.getElementById('matCatInstructor').value.trim();
+      const cats = Array.from(document.querySelectorAll('.mat-cat-chk:checked')).map(x => x.value);
+      const mods = [];
+      if (cats.includes('A2')) mods.push('MOTO');
+      if (cats.includes('B1')) mods.push('PARTICULAR');
+      if (cats.includes('C1')) mods.push('PUBLICO');
+
+      const res = await fetch('/api/malla/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'guardar_materia',
+          modulo_base: mod,
+          sesion_num: ses,
+          titulo_canonico: tit || (mod + ' ' + ses + '---' + mods.join('-')),
+          color_id: col,
+          categorias: cats.length ? cats : ['A2', 'B1', 'C1'],
+          modalidades: mods.length ? mods : ['MOTO', 'PARTICULAR', 'PUBLICO'],
+          instructor_default: inst,
+          obligatoria: true
+        })
+      });
+      const data = await res.json();
+      if (data.ok && MALLA_DATA) {
+        MALLA_DATA.materias = data.materias || MALLA_DATA.materias;
+        document.getElementById('matCatTitulo').value = '';
+        renderizarCatalogoMalla();
+        _mallaToast('✅ ' + data.message, false);
+      } else {
+        _mallaToast('⚠️ ' + (data.message || 'No se pudo guardar.'), true);
+      }
+    }
+
+    async function toggleObligatoriaMateriaMalla(codigo) {
+      if (!MALLA_DATA) return;
+      const m = (MALLA_DATA.materias || []).find(x => x.codigo === codigo);
+      if (!m) return;
+      const res = await fetch('/api/malla/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'guardar_materia',
+          codigo: m.codigo,
+          modulo_base: m.modulo_base,
+          sesion_num: m.sesion_num,
+          titulo_canonico: m.titulo_canonico,
+          modalidades: m.modalidades,
+          categorias: m.categorias,
+          color_id: m.color_id,
+          obligatoria: !m.obligatoria
+        })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        MALLA_DATA.materias = data.materias || MALLA_DATA.materias;
+        renderizarCatalogoMalla();
+        _mallaToast('✅ Estado de obligatoriedad actualizado para ' + codigo, false);
+      }
+    }
+
+    async function eliminarMateriaCatalogoMalla(codigo) {
+      if (!confirm('¿Eliminar la materia ' + codigo + ' del catálogo?')) return;
+      const res = await fetch('/api/malla/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'eliminar_materia', codigo: codigo })
+      });
+      const data = await res.json();
+      if (data.ok && MALLA_DATA) {
+        MALLA_DATA.materias = data.materias || [];
+        renderizarCatalogoMalla();
+        _mallaToast('✅ ' + data.message, false);
+      }
+    }
+
+    async function probarConexionGCalMalla() {
+      _mallaToast('🔍 Probando conexión con Google Calendar API (Service Account)...', false);
+      try {
+        const res = await fetch('/api/malla/calendars');
+        const data = await res.json();
+        if (data.error_info) _mallaMostrarAlertaApi(data.error_info);
+        const wrap = document.getElementById('mallaDiscoveredCalsWrap');
+        if (data.ok && data.connected) {
+          _mallaMostrarAlertaApi(null);
+          const cals = data.calendars || [];
+          if (wrap) {
+            wrap.style.display = 'block';
+            if (!cals.length) {
+              wrap.innerHTML = '✅ Conexión exitosa con la API. Si aún no aparecen calendarios en la lista, pega tu <b>Calendar ID</b> arriba (ej. <code>autorientecea@gmail.com</code>) y pulsa <b>Guardar y Verificar</b>.';
+            } else {
+              wrap.innerHTML = '<b>✅ Calendarios detectados (clic para usar):</b><div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:6px;">'
+                + cals.map(c => `<button type="button" class="btn btn-outline" style="padding:4px 8px; font-size:11.5px;" onclick="document.getElementById('mallaCfgPrimaryCalId').value='${escHtml(c.id)}'">📅 ${escHtml(c.summary)} (${escHtml(c.accessRole)})</button>`).join('')
+                + '</div>';
+            }
+          }
+          _mallaToast('✅ Google Calendar API conectada (' + cals.length + ' calendario(s) detectados).', false);
+        } else {
+          _mallaToast('⚠️ ' + ((data.error_info && data.error_info.mensaje) || 'No se pudo conectar.'), true);
+        }
+      } catch (err) {
+        _mallaToast('❌ Error probando conexión: ' + err, true);
+      }
+    }
+
+    async function guardarConfigCalendarioMalla() {
+      const primId = document.getElementById('mallaCfgPrimaryCalId').value.trim();
+      const insts = document.getElementById('mallaCfgInstructores').value.split(',').map(x => x.trim()).filter(Boolean);
+      const aulas = document.getElementById('mallaCfgAulas').value.split(',').map(x => x.trim()).filter(Boolean);
+      const fests = document.getElementById('mallaCfgFestivos').value.split(',').map(x => x.trim()).filter(Boolean);
+
+      _mallaToast('💾 Guardando configuración y verificando acceso al calendario...', false);
+      try {
+        const res = await fetch('/api/malla/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'guardar_config_calendario',
+            primary_calendar_id: primId,
+            instructores: insts,
+            aulas: aulas,
+            festivos: fests,
+            verificar_ahora: Boolean(primId)
+          })
+        });
+        const data = await res.json();
+        if (data.verificacion && data.verificacion.error_info) {
+          _mallaMostrarAlertaApi(data.verificacion.error_info);
+        } else if (data.verificacion && data.verificacion.ok) {
+          _mallaMostrarAlertaApi(null);
+        }
+        await cargarMallaAcademica(false);
+        _mallaToast((data.verificacion && !data.verificacion.ok ? '⚠️ ' : '✅ ') + (data.message || 'Configuración guardada.'), Boolean(data.verificacion && !data.verificacion.ok));
+      } catch (err) {
+        _mallaToast('❌ Error guardando configuración: ' + err, true);
+      }
+    }
   </script>
 </body>
 </html>
@@ -11634,6 +12863,66 @@ class AuditorWebHandler(BaseHTTPRequestHandler):
                 forzar = (qs.get("forzar", ["0"])[0] == "1")
                 res_rc = runt_control_cea.runt_service.obtener_panorama_runt_web(forzar=forzar)
                 self._send_json(res_rc)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if self.path.startswith("/api/malla/panorama"):
+            try:
+                parsed = urllib.parse.urlparse(self.path)
+                qs = urllib.parse.parse_qs(parsed.query)
+                bid_raw = (qs.get("borrador_id", [""])[0] or "").strip()
+                bid = int(bid_raw) if bid_raw.isdigit() else None
+                check_gcal = (qs.get("check_gcal", ["0"])[0] == "1")
+                res_m = malla_academica.obtener_panorama_malla(borrador_id=bid, verificar_gcal=check_gcal)
+                self._send_json(res_m)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if self.path.startswith("/api/malla/calendars"):
+            try:
+                res_c = malla_academica.calendar_config.listar_calendarios_disponibles()
+                self._send_json(res_c)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if self.path.startswith("/api/malla/historial"):
+            try:
+                parsed = urllib.parse.urlparse(self.path)
+                qs = urllib.parse.parse_qs(parsed.query)
+                f_ini = (qs.get("desde", [""])[0] or "").strip()
+                f_fin = (qs.get("hasta", [""])[0] or "").strip()
+                tipo = (qs.get("tipo", ["TODOS"])[0] or "TODOS").strip()
+                modulo = (qs.get("modulo", ["TODOS"])[0] or "TODOS").strip()
+                lim = int((qs.get("limit", ["250"])[0] or "250"))
+                evs = malla_academica.db_models.listar_eventos_historicos(
+                    fecha_desde=f_ini,
+                    fecha_hasta=f_fin,
+                    tipo_evento=tipo,
+                    modulo_base=modulo,
+                    limit=min(1000, max(10, lim)),
+                )
+                stats = malla_academica.db_models.obtener_estadisticas_historicas()
+                self._send_json({"ok": True, "eventos": evs, "estadisticas": stats})
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+            return
+
+        if self.path.startswith("/api/malla/borrador"):
+            try:
+                parsed = urllib.parse.urlparse(self.path)
+                qs = urllib.parse.parse_qs(parsed.query)
+                bid_raw = (qs.get("id", [""])[0] or "").strip()
+                if not bid_raw.isdigit():
+                    self._send_json({"ok": False, "message": "ID de borrador inválido."}, 400)
+                    return
+                b_obj = malla_academica.db_models.obtener_borrador_completo(int(bid_raw))
+                if not b_obj:
+                    self._send_json({"ok": False, "message": "Borrador no encontrado."}, 404)
+                    return
+                self._send_json({"ok": True, "borrador": b_obj})
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 500)
             return
@@ -12497,6 +13786,203 @@ class AuditorWebHandler(BaseHTTPRequestHandler):
                 return
 
             self._send_json({"ok": False, "message": f"Acción desconocida: {action}"}, 400)
+            return
+
+        if self.path == "/api/malla/action":
+            u_sesion = self._get_current_user() or {"username": "admin", "nombre": "Administrador", "rol": "ADMIN_TOTAL", "modulos": []}
+            if u_sesion.get("rol") != "ADMIN_TOTAL" and "mod_malla_teorica" not in (u_sesion.get("modulos") or []):
+                self._send_json({"ok": False, "message": "No tienes permisos para gestionar la Malla Teórica."}, 403)
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            body_raw = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                payload = json.loads(body_raw.decode("utf-8"))
+            except Exception:
+                payload = {}
+            action = str(payload.get("action", "")).strip()
+
+            if action == "guardar_config_calendario":
+                updates = {}
+                for k in (
+                    "primary_calendar_id",
+                    "secondary_calendar_ids",
+                    "auth_mode",
+                    "dias_historico_sync",
+                    "dias_futuro_sync",
+                    "incluir_sabado",
+                    "incluir_receso",
+                    "festivos",
+                    "instructores",
+                    "aulas",
+                    "max_dias_ciclo",
+                ):
+                    if k in payload:
+                        updates[k] = payload[k]
+                cfg_new = malla_academica.calendar_config.guardar_config_calendario(updates)
+                verif = None
+                if cfg_new.get("primary_calendar_id") and payload.get("verificar_ahora", True):
+                    verif = malla_academica.calendar_config.registrar_calendario_compartido(cfg_new["primary_calendar_id"])
+                _registrar_bitacora_empleado(
+                    u_sesion["username"], u_sesion["nombre"], u_sesion["rol"],
+                    "MALLA_CONFIG_CALENDAR",
+                    f"Actualizó configuración de Google Calendar Académico ({cfg_new.get('primary_calendar_id', '')})"
+                )
+                self._send_json({
+                    "ok": True,
+                    "config": cfg_new,
+                    "verificacion": verif,
+                    "message": (verif.get("message") if isinstance(verif, dict) and verif.get("message") else "Configuración de calendario guardada."),
+                })
+                return
+
+            if action == "sincronizar_historico":
+                cids = payload.get("calendar_ids")
+                dias_atras = int(payload.get("dias_atras") or 90)
+                dias_adelante = int(payload.get("dias_adelante") or 21)
+                res_sync = malla_academica.calendar_parser.sincronizar_historico_desde_google(
+                    calendar_ids=cids,
+                    dias_atras=dias_atras,
+                    dias_adelante=dias_adelante,
+                )
+                _registrar_bitacora_empleado(
+                    u_sesion["username"], u_sesion["nombre"], u_sesion["rol"],
+                    "MALLA_SYNC_HISTORICO",
+                    res_sync.get("message", "Sincronizó histórico de Google Calendar")
+                )
+                self._send_json(res_sync)
+                return
+
+            if action == "cargar_plantilla_real":
+                res_pl = malla_academica.calendar_parser.cargar_plantilla_historica_cea()
+                _registrar_bitacora_empleado(
+                    u_sesion["username"], u_sesion["nombre"], u_sesion["rol"],
+                    "MALLA_PLANTILLA_CEA",
+                    res_pl.get("message", "Cargó plantilla histórica real CEA")
+                )
+                self._send_json(res_pl)
+                return
+
+            if action == "guardar_materia":
+                mat_saved = malla_academica.db_models.upsert_materia(payload)
+                _registrar_bitacora_empleado(
+                    u_sesion["username"], u_sesion["nombre"], u_sesion["rol"],
+                    "MALLA_GUARDAR_MATERIA",
+                    f"Guardó materia {mat_saved['codigo']} ({mat_saved['titulo_canonico']})"
+                )
+                self._send_json({
+                    "ok": True,
+                    "materia": mat_saved,
+                    "materias": malla_academica.db_models.listar_materias(),
+                    "message": f"Materia '{mat_saved['codigo']}' guardada en el catálogo.",
+                })
+                return
+
+            if action == "eliminar_materia":
+                cod = str(payload.get("codigo", "")).strip()
+                deleted = malla_academica.db_models.eliminar_materia(cod)
+                self._send_json({
+                    "ok": deleted,
+                    "materias": malla_academica.db_models.listar_materias(),
+                    "message": f"Materia '{cod}' eliminada." if deleted else f"No se encontró '{cod}'.",
+                })
+                return
+
+            if action == "generar_borrador":
+                res_gen = malla_academica.scheduler_engine.generar_malla_csp(
+                    fecha_inicio=str(payload.get("fecha_inicio") or ""),
+                    dias_habiles=int(payload.get("dias_habiles") or 8),
+                    incluir_sabado=bool(payload.get("incluir_sabado", True)),
+                    incluir_receso=bool(payload.get("incluir_receso", True)),
+                    festivos=payload.get("festivos"),
+                    instructores=payload.get("instructores"),
+                    aulas=payload.get("aulas"),
+                    categorias_objetivo=payload.get("categorias_objetivo"),
+                    respetar_bloqueos_hist=bool(payload.get("respetar_bloqueos_hist", True)),
+                    llenar_todas_las_franjas=bool(payload.get("llenar_todas_las_franjas", True)),
+                    semilla=payload.get("semilla"),
+                    nombre_borrador=str(payload.get("nombre") or ""),
+                    calendar_id=str(payload.get("calendar_id") or ""),
+                    guardar_en_bd=True,
+                )
+                _registrar_bitacora_empleado(
+                    u_sesion["username"], u_sesion["nombre"], u_sesion["rol"],
+                    "MALLA_GENERAR_CSP",
+                    res_gen.get("message", "Generó borrador de malla 8 días")
+                )
+                self._send_json(res_gen)
+                return
+
+            if action == "actualizar_sesion_borrador":
+                sid = int(payload.get("sesion_id") or 0)
+                updates = dict(payload)
+                # Si eligió un materia_codigo del catálogo, autocompletar metadatos
+                cod_nuevo = str(payload.get("materia_codigo") or "").strip().upper()
+                if cod_nuevo and not payload.get("eliminar"):
+                    cat_map = {m["codigo"]: m for m in malla_academica.db_models.listar_materias()}
+                    if cod_nuevo in cat_map:
+                        mc = cat_map[cod_nuevo]
+                        updates["modulo_base"] = mc["modulo_base"]
+                        updates["sesion_num"] = mc["sesion_num"]
+                        updates["titulo_evento"] = payload.get("titulo_evento") or mc["titulo_canonico"]
+                        updates["modalidades"] = mc["modalidades"]
+                        updates["categorias"] = mc["categorias"]
+                        updates["color_id"] = mc["color_id"]
+                        updates["tipo_evento"] = "CLASE_TEORICA"
+                bid = malla_academica.db_models.actualizar_sesion_borrador(sid, updates)
+                if not bid:
+                    self._send_json({"ok": False, "message": "Sesión no encontrada."}, 404)
+                    return
+                borrador_reval = malla_academica.scheduler_engine.revalidar_borrador_en_bd(bid)
+                self._send_json({
+                    "ok": True,
+                    "borrador": borrador_reval,
+                    "message": "Sesión actualizada y validada en tiempo real.",
+                })
+                return
+
+            if action == "validar_borrador":
+                bid = int(payload.get("borrador_id") or 0)
+                borrador_reval = malla_academica.scheduler_engine.revalidar_borrador_en_bd(bid)
+                if not borrador_reval:
+                    self._send_json({"ok": False, "message": "Borrador no encontrado."}, 404)
+                    return
+                self._send_json({
+                    "ok": True,
+                    "borrador": borrador_reval,
+                    "message": f"Validación actualizada — Semáforo {borrador_reval['semaforo']} ({borrador_reval['score_optimizacion']}/100).",
+                })
+                return
+
+            if action == "publicar_google_calendar":
+                bid = int(payload.get("borrador_id") or 0)
+                cid = str(payload.get("calendar_id") or "").strip()
+                limpiar = bool(payload.get("limpiar_previos_malla", True))
+                forzar = bool(payload.get("forzar_con_alertas", False))
+                res_pub = malla_academica.publicar_borrador_en_google(
+                    borrador_id=bid,
+                    calendar_id=cid,
+                    limpiar_previos_malla=limpiar,
+                    forzar_con_alertas=forzar,
+                )
+                _registrar_bitacora_empleado(
+                    u_sesion["username"], u_sesion["nombre"], u_sesion["rol"],
+                    "MALLA_PUBLICAR_GCAL",
+                    res_pub.get("message", f"Publicó borrador #{bid} en Google Calendar")
+                )
+                self._send_json(res_pub)
+                return
+
+            if action == "eliminar_borrador":
+                bid = int(payload.get("borrador_id") or 0)
+                ok_del = malla_academica.db_models.eliminar_borrador(bid)
+                self._send_json({
+                    "ok": ok_del,
+                    "borradores": malla_academica.db_models.listar_borradores(limit=15),
+                    "message": f"Borrador #{bid} eliminado." if ok_del else "Borrador no encontrado.",
+                })
+                return
+
+            self._send_json({"ok": False, "message": f"Acción de malla desconocida: {action}"}, 400)
             return
 
         if self.path == "/api/bot/robot_upload":
